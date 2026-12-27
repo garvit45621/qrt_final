@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Building2, Globe, LockKeyhole, Radio, Scale, ShieldCheck, ChevronDown, LayoutDashboard, Bell, MapPin, ArrowUpRight, Users, ShieldAlert, MapPinned, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowRight, Building2, Globe, LockKeyhole, Radio, Scale, ShieldCheck, ChevronDown, LayoutDashboard, Bell, MapPin, ArrowUpRight, Users, ShieldAlert, MapPinned } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { AnimatedIntro, CursorFollower, RotatingPhrase } from './ReferenceMotion';
+import { AnimatedIntro, RotatingPhrase } from './ReferenceMotion';
 import { UserRole } from '../modules/RoleSimulatorBar';
 import { Language, useLanguage } from '../../context/LanguageContext';
 import { checkServerHealth } from '../../api/client';
+import { SurakshaMark } from '../SurakshaMark';
 
 export type FeatureDestination = 'dispatch' | 'community' | 'posh' | 'admin';
 
@@ -72,7 +73,7 @@ function DashboardPreview() {
   return (
     <div className="hero-preview" aria-hidden="true">
       <div className="preview-sidebar">
-        <div className="preview-brand"><span><ShieldCheck size={18}/></span> Suraksha</div>
+        <div className="preview-brand"><span><SurakshaMark size={21}/></span> Suraksha</div>
         <div className="preview-nav active"><LayoutDashboard size={15}/> Overview</div>
         <div className="preview-nav"><Radio size={15}/> Incidents</div>
         <div className="preview-nav"><Users size={15}/> Community</div>
@@ -138,15 +139,6 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
   const featureSection = useRef<HTMLElement>(null);
   const [navCompact, setNavCompact] = useState(false);
   const featureTrack = useRef<HTMLDivElement>(null);
-  const [scrollEdges, setScrollEdges] = useState({ start: true, end: false });
-  const updateScrollEdges = () => {
-    const track = featureTrack.current;
-    if (!track) return;
-    setScrollEdges({
-      start: track.scrollLeft <= 1,
-      end: track.scrollLeft + track.clientWidth >= track.scrollWidth - 1,
-    });
-  };
   const scrollFeatures = (direction: number) => {
     const track = featureTrack.current;
     if (!track) return;
@@ -165,14 +157,6 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
   };
-  useEffect(() => {
-    const track = featureTrack.current;
-    if (!track) return;
-    updateScrollEdges();
-    const observer = new ResizeObserver(updateScrollEdges);
-    observer.observe(track);
-    return () => observer.disconnect();
-  }, []);
   useEffect(() => { checkServerHealth().then(setOnline); }, []);
   useEffect(() => {
     let frame = 0;
@@ -230,9 +214,9 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
 
 
   return (
-    <div className="gateway-page"><CursorFollower/>
+    <div className="gateway-page">
         <header className={'gateway-header' + (navCompact ? ' compact' : '')}>
-          <div className="brand-lockup"><span className="brand-mark"><ShieldCheck size={25} strokeWidth={2.2}/></span><span><strong>Suraksha</strong><small>Campus safety platform</small></span></div>
+          <div className="brand-lockup"><span className="brand-mark"><SurakshaMark size={34}/></span><span><strong>Suraksha</strong><small>Campus safety platform</small></span></div>
           <a className="hero-nav-link" href="#features">How it works</a>
           <a className="hero-nav-link" href="#workflows">Workspaces</a>
           <label className="language-control"><Globe size={16}/><select aria-label="Language" value={currentLang} onChange={e => onLangChange(e.target.value as Language)}>{languages.map(l => <option key={l.id} value={l.id}>{l.native}</option>)}</select><ChevronDown size={14}/></label>
@@ -253,14 +237,10 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
           <div><div className="eyebrow"><span className="eyebrow-line"/> Platform features</div><h2 id="feature-heading">Tools for safer campuses.</h2></div>
           <div className="feature-heading-actions">
             <p>Explore the workflows available to campus personnel.</p>
-            <div className="feature-controls" aria-label="Feature carousel controls">
-              <button type="button" aria-label="Previous features" aria-controls="feature-track" disabled={scrollEdges.start} onClick={() => scrollFeatures(-1)}><ChevronLeft size={19}/></button>
-              <button type="button" aria-label="Next features" aria-controls="feature-track" disabled={scrollEdges.end} onClick={() => scrollFeatures(1)}><ChevronRight size={19}/></button>
-            </div>
           </div>
         </div>
         <div className="feature-grid" id="feature-track" ref={featureTrack} tabIndex={0}
-          role="region" aria-label="Scrollable platform features" onScroll={updateScrollEdges}
+          role="region" aria-label="Scrollable platform features"
           onKeyDown={event => {
             if (event.target !== event.currentTarget) return;
             if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -338,7 +318,7 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
         </div>
       </section>
       <footer className="studio-footer">
-        <div className="footer-brand"><ShieldCheck size={32}/><strong>Suraksha</strong><p>Campus safety.<br/>Connected.</p></div>
+        <div className="footer-brand"><SurakshaMark size={34}/><strong>Suraksha</strong><p>Campus safety.<br/>Connected.</p></div>
         <div className="footer-links"><div><a href="#features">How it works</a><a href="#workflows">Workspaces</a><a href="#faq">Questions</a></div><a className="nav-action" href="#personnel-access">Personnel access <ArrowUpRight size={15}/></a><small>Suraksha · Campus safety operations</small></div>
         <div className="footer-wordmark" aria-hidden="true">suraksha.</div>
       </footer>

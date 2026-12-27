@@ -534,8 +534,6 @@ h1, h2, h3 { font-family: 'Bricolage Grotesque', 'Arial Black', sans-serif; }
 .hero-line { display: block; }
 .rotating-phrase { display: inline-block; min-width: 260px; vertical-align: bottom; text-align: left; }
 .rotating-phrase strong { display: inline-block; }
-.reference-cursor { position: fixed; top: 0; left: 0; width: 28px; height: 28px; border: 1px solid #f57849; border-radius: 50%; z-index: 100; pointer-events: none; }
-.reference-cursor::after { content: ''; position: absolute; top: 9px; right: -3px; width: 7px; height: 7px; background: var(--brand); border-radius: 50%; }
 .hero-preview { translate: 0 var(--hero-shift, 0px); }
 .gateway-header { animation: nav-arrival .8s cubic-bezier(.22,1,.36,1) both; }
 @keyframes nav-arrival { from { opacity: 0; margin-top: -30px; } to { opacity: 1; margin-top: 0; } }
@@ -564,10 +562,8 @@ h1, h2, h3 { font-family: 'Bricolage Grotesque', 'Arial Black', sans-serif; }
 .animated-faq.expanded button { color: var(--brand-light); }
 .animated-faq p { margin: 15px 0 0 38px; color: #bab5b1; font-size: 14px; line-height: 1.7; }
 .footer-wordmark { translate: 0 var(--footer-reveal, 0px); }
-@media (pointer: coarse) { .reference-cursor { display: none; } }
 @media (max-width: 680px) { .rotating-phrase { min-width: 0; display: block; text-align: center; height: 1.5em; } }
 @media (prefers-reduced-motion: reduce) {
-  .reference-cursor { display: none; }
   .hero-preview, .footer-wordmark { translate: none; }
 }
 
@@ -870,6 +866,13 @@ h1, h2, h3 { font-family: 'Bricolage Grotesque', 'Arial Black', sans-serif; }
   .feature-art { height: clamp(250px, 72vw, 340px); }
   .feature-body p { font-size: 16px; }
 }
+
+.brand-lockup .brand-mark, .gateway-header .brand-mark { background: transparent; width: auto; height: auto; border-radius: 0; box-shadow: none; }
+.brand-mark svg, .preview-brand svg, .footer-brand svg { display: block; flex-shrink: 0; }
+.gateway-header .brand-lockup strong, .sidebar-brand .brand-lockup strong, .preview-brand { color: #48184e; font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 800; letter-spacing: -.055em; }
+:root:is([data-palette="aurora-mint"], [data-palette="midnight-cobalt"], [data-palette="obsidian-violet"]) :is(.gateway-header .brand-lockup strong,.sidebar-brand .brand-lockup strong) { color: #f0c8e0; }
+.footer-brand strong { vertical-align: middle; }
+
 .gateway-hero { color: white; }
 .preview-main, .preview-sidebar, .hero-preview { color: var(--ink); }
 .hero-preview { border-color: var(--deep); box-shadow: 0 20px 60px color-mix(in srgb, var(--deep) 24%, transparent); }

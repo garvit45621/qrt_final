@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, FileText, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, Radio, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, FileText, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, Radio, Scale, Settings2, Users, X } from 'lucide-react';
 import { UserRole } from './components/modules/RoleSimulatorBar';
 import { PortalGateway, FeatureDestination } from './components/auth/PortalGateway';
 import { InfrastructureSpotReporter } from './components/modules/InfrastructureSpotReporter';
@@ -13,6 +13,7 @@ import { NotificationDrawer } from './components/modules/NotificationDrawer';
 import { WhatsAppContactModal } from './components/modules/WhatsAppContactModal';
 import { AskAgnesCopilot } from './components/modules/AskAgnesCopilot';
 import { LanguageProvider, useLanguage, Language } from './context/LanguageContext';
+import { SurakshaMark } from './components/SurakshaMark';
 
 export type NavTab = 'hub' | 'report' | 'darkspot' | 'community' | 'dispatch' | 'posh' | 'admin' | 'analytics' | 'privacy';
 type StaffRole = Exclude<UserRole, 'student'>;
@@ -63,7 +64,7 @@ function Workspace() {
     <div className="workspace-shell">
       {menuOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)}/>}
       <aside className={'workspace-sidebar' + (menuOpen ? ' open' : '')}>
-        <div className="sidebar-brand"><div className="brand-lockup"><span className="brand-mark"><ShieldCheck size={24}/></span><span><strong>Suraksha</strong><small>Personnel workspace</small></span></div>
+        <div className="sidebar-brand"><div className="brand-lockup"><span className="brand-mark"><SurakshaMark size={32}/></span><span><strong>Suraksha</strong><small>Personnel workspace</small></span></div>
           <button className="mobile-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={20}/></button>
         </div>
         <div className="sidebar-section-label">Workspace</div>
