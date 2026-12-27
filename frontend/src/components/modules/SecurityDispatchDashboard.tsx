@@ -407,50 +407,26 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
 
   return (
     <div className="space-y-8">
-      {/* Header Banner */}
-      <div className="bg-espresso-900 text-white p-6 md:p-8 rounded-3xl shadow-warm-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-crimson-500/20 text-crimson-300 text-xs font-bold uppercase tracking-wider mb-2 border border-crimson-500/30">
-            <Radio className="w-4 h-4 animate-pulse text-crimson-400" /> Security Tactical Command Ops
-          </div>
-          <h2 className="font-serif text-3xl font-bold text-sand-100">Tactical QRT & Incident Dispatch</h2>
-          <p className="text-xs md:text-sm text-sand-300 mt-1 max-w-xl">
-            Real-time SLA breach countdowns, responder deployment, live Help Origin location telemetry, and immutable audit logs.
-          </p>
-
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              onClick={handleSimulateLiveSOS}
-              className="flex items-center gap-2 px-4 py-2.5 bg-crimson-600 hover:bg-crimson-700 text-white rounded-2xl text-xs font-bold transition-all shadow-warm-md border border-crimson-400/40"
-            >
-              <AlertTriangle className="w-4 h-4 animate-pulse" /> Trigger Real SOS Alert & Test Telemetry
-            </button>
-            <button
-              onClick={handleClearAllSOS}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-espresso-800 hover:bg-espresso-700 text-sand-200 rounded-2xl text-xs font-semibold transition-all border border-espresso-700"
-            >
-              <Trash2 className="w-3.5 h-3.5 text-sand-400" /> Clear Past Test Logs
-            </button>
-          </div>
+      {/* Operational summary */}
+      <section className="ops-summary" aria-label="Incident summary">
+        <div className="ops-metric">
+          <span className="ops-metric-icon"><Radio size={20}/></span>
+          <span><small>Open incidents</small><strong>{incidents.length}</strong></span>
         </div>
-
-        {/* Tactical Metrics Badges & Radar Graphic */}
-        <div className="flex items-center gap-4">
-          <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-crimson-500/40 shadow-warm-sm shrink-0 hidden sm:block">
-            <img src="/images/tactical_qrt_radar.png" alt="Tactical QRT Radar" className="w-full h-full object-cover" />
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="bg-espresso-800 p-4 rounded-2xl border border-espresso-700 text-center">
-              <div className="font-mono font-bold text-2xl text-crimson-400">
-                {incidents.length.toString().padStart(2, '0')}
-              </div>
-              <div className="text-[10px] text-sand-400 uppercase tracking-wider">Active SOS</div>
-            </div>
-            <div className="bg-espresso-800 p-4 rounded-2xl border border-espresso-700 text-center">
-              <div className="font-mono font-bold text-2xl text-emerald-400">90s</div>
-              <div className="text-[10px] text-sand-400 uppercase tracking-wider">Avg QRT ETA</div>
-            </div>
-          </div>
+        <div className="ops-metric">
+          <span className="ops-metric-icon critical"><AlertTriangle size={20}/></span>
+          <span><small>Critical priority</small><strong>{incidents.filter(i => String(i.severity).toLowerCase() === 'critical').length}</strong></span>
+        </div>
+        <div className="ops-metric">
+          <span className="ops-metric-icon"><CheckCircle2 size={20}/></span>
+          <span><small>Assigned incidents</small><strong>{incidents.filter(i => String(i.lifecycle).toLowerCase() === 'assigned').length}</strong></span>
+        </div>
+      </section>
+      <div className="ops-toolbar">
+        <div><h2>Incident monitor</h2><p>Review incoming reports and manage response assignments.</p></div>
+        <div className="ops-actions">
+          <button className="ops-action" onClick={handleSimulateLiveSOS}><AlertTriangle size={16}/> Trigger live SOS</button>
+          <button className="ops-action secondary" onClick={() => { if (window.confirm('Clear all SOS alerts? This may remove active alerts.')) void handleClearAllSOS(); }}><Trash2 size={16}/> Clear SOS alerts</button>
         </div>
       </div>
 
@@ -459,7 +435,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
         {/* Incident Stream Feed */}
         <div className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-serif text-xl font-bold text-espresso-900">Live Incident & QRT Stream</h3>
+            <h3 className="font-serif text-xl font-bold text-espresso-900">Incident stream</h3>
             <div className="flex items-center gap-2 text-xs font-semibold text-espresso-600">
               <Filter className="w-4 h-4 text-terracotta-500" /> Sorted by Real SOS Signals & Severity
             </div>

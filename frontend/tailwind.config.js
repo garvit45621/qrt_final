@@ -1,4 +1,8 @@
 /** @type {import('tailwindcss').Config} */
+const paletteColor = (name) => ({ opacityValue }) => opacityValue === undefined
+  ? `var(--${name})`
+  : `color-mix(in srgb, var(--${name}) calc(${opacityValue} * 100%), transparent)`;
+
 export default {
   content: [
     "./index.html",
@@ -7,37 +11,9 @@ export default {
   theme: {
     extend: {
       colors: {
-        sand: {
-          50: '#FDFBF9',
-          100: '#FBF8F5',
-          200: '#F4F0EA',
-          300: '#EBE6DF',
-          400: '#D8D0C5',
-          500: '#B8AD9E',
-        },
-        terracotta: {
-          50: '#FDF6F3',
-          100: '#F9ECE7',
-          200: '#F2D5CB',
-          300: '#E7B3A2',
-          400: '#D98971',
-          500: '#C85A32', // Primary Warm Accent
-          600: '#B54924',
-          700: '#94381B',
-          800: '#77301B',
-          900: '#612A1B',
-        },
-        espresso: {
-          50: '#F7F6F6',
-          100: '#EAE8E7',
-          200: '#D5D1CF',
-          300: '#B5AEAA',
-          400: '#8E8580',
-          500: '#6E6662',
-          700: '#3D3735',
-          800: '#2D2826',
-          900: '#1A1615', // Main Deep Text
-        },
+        sand: Object.fromEntries([50, 100, 200, 300, 400, 500].map(shade => [shade, paletteColor(`sand-${shade}`)])),
+        terracotta: Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900].map(shade => [shade, paletteColor(`terracotta-${shade}`)])),
+        espresso: Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map(shade => [shade, paletteColor(`espresso-${shade}`)])),
         crimson: {
           50: '#FDF0EE',
           100: '#FCE0DB',
@@ -64,7 +40,7 @@ export default {
         }
       },
       fontFamily: {
-        serif: ['Playfair Display', 'Georgia', 'serif'],
+        serif: ['Bricolage Grotesque', 'Arial Black', 'sans-serif'],
         sans: ['Plus Jakarta Sans', 'Inter', 'sans-serif'],
         mono: ['JetBrains Mono', 'monospace'],
       },
