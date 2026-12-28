@@ -62,8 +62,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
               <Bell className="w-5 h-5 text-terracotta-500" />
               <h3 id="notification-title" className="font-serif text-xl font-bold text-espresso-900">Notifications</h3>
             </div>
-            <button aria-label="Close notifications" onClick={onClose} className="text-espresso-400 hover:text-espresso-900 font-bold">
-              ✕
+            <button type="button" aria-label="Close notifications" onClick={onClose} className="text-espresso-400 hover:text-espresso-900 font-bold">
+              <span aria-hidden="true">✕</span>
             </button>
           </div>
 

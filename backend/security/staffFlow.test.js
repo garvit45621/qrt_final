@@ -78,6 +78,13 @@ test('staff login, confidential role guards, responder isolation and lifecycle o
     }
     assert.equal((await request('/assignments', tokens['responder-a'])).data.assignments[0].history.length, 5);
     assert.equal(db.prepare('SELECT status FROM incidents WHERE id = ?').get(reportId).status, 'Resolved');
+    assert.equal((await request('/analytics/charts')).status, 401);
+    const charts = await request('/analytics/charts', tokens['officer-test']);
+    assert.equal(charts.status, 200);
+    assert.equal(charts.data.categories.reduce((sum, item) => sum + item.count, 0), charts.data.total);
+    assert.equal(charts.data.hours.reduce((sum, item) => sum + item.count, 0), charts.data.dated);
+    assert.equal(charts.data.response.resolved, 1);
+    assert.equal(charts.data.response.arrivalSamples, 1);
     await request('/auth/logout', tokens['responder-a'], 'POST');
     assert.equal((await request('/assignments', tokens['responder-a'])).status, 401);
     assert.equal((await request('/staff', tokens['officer-test'])).status, 403);

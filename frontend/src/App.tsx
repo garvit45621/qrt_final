@@ -148,7 +148,7 @@ function Workspace() {
             {tab === 'admin' && <EstatesWorkspace/>}
             {tab === 'community' && <CommunityWatchFeed role={user.role}/>}
             {tab === 'darkspot' && <InfrastructureSpotReporter/>}
-            {tab === 'analytics' && <SafetyAnalyticsHub demoMode={user.role !== 'officer' || Boolean(user.isDemo)}/>}
+            {tab === 'analytics' && <SafetyAnalyticsHub/>}
             {tab === 'privacy' && <PrivacyProtectionCenter/>}
           </Suspense></WorkspaceTransition></WorkspaceErrorBoundary></div>
         </main>
