@@ -17,6 +17,9 @@ export function getPgPool() {
     pool = new Pool({
       connectionString: url,
       ssl: isLocal ? false : { rejectUnauthorized: false },
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
     });
   }
   return pool;
@@ -232,6 +235,17 @@ export async function initPostgresSchema() {
       id TEXT PRIMARY KEY, campus TEXT NOT NULL, name TEXT NOT NULL,
       latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL,
       kind TEXT NOT NULL, lumens DOUBLE PRECISION, verified INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS user_feedback (
+      id TEXT PRIMARY KEY,
+      sos_id TEXT,
+      user_id TEXT,
+      category TEXT NOT NULL DEFAULT 'general',
+      rating INTEGER NOT NULL,
+      tags TEXT NOT NULL DEFAULT '[]',
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
   `);
 

@@ -149,7 +149,7 @@ export const sosApi = {
     for (const base of [API_BASE_URL]) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000);
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         const res = await fetch(`${base}/sos/${sosId}/cancel`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },

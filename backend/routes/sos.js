@@ -8,7 +8,7 @@ import twilio from 'twilio';
 import { classifyAcousticDistressTelemetry } from '../services/agnesService.js';
 import { predictScreamFromWav } from '../services/screamDetectorService.js';
 import { getWhatsAppGatewayStatus, getWhatsAppSubscribers, isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
-import { stopTracking, record, sameCampus, notifyTracking } from '../services/sosTracking.js';
+import { stopTracking, record, sameCampus, campus, notifyTracking } from '../services/sosTracking.js';
 
 const router = express.Router();
 db.exec('CREATE TABLE IF NOT EXISTS mobile_sos_sessions (sos_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL)');
@@ -70,7 +70,8 @@ router.param('id', async (req, res, next, id) => {
       req.staff?.role === 'qrt' &&
       req.method === 'POST' &&
       !req.path.endsWith('/resolve') &&
-      !req.path.endsWith('/acknowledge')
+      !req.path.endsWith('/acknowledge') &&
+      !req.path.endsWith('/events')
     ) {
       return res.status(403).json({ error: 'Use assignment status transitions.' });
     }
@@ -109,7 +110,7 @@ router.post('/:id/location', async (req, res) => {
   res.json({ success: true });
 });
 
-router.post('/:id/events', allowRoles('officer'), async (req, res) => {
+router.post('/:id/events', allowRoles('officer', 'qrt'), async (req, res) => {
   const { action, note } = req.body;
   if (!['note', 'critical'].includes(action) || typeof note !== 'string' || !note.trim() || note.length > 1000) {
     return res.status(400).json({ error: 'Provide a note up to 1000 characters.' });
@@ -177,21 +178,61 @@ export async function sendGreenApiWhatsApp(messageBody, targetPhone) {
 router.get('/active', async (req, res) => {
   try {
     const showAll = req.query.all === 'true';
-    const query = showAll
-      ? 'SELECT * FROM sos_alerts WHERE demo_only = ? ORDER BY created_at DESC'
-      : "SELECT * FROM sos_alerts WHERE demo_only = ? AND status NOT IN ('RESOLVED', 'CANCELLED') ORDER BY created_at DESC";
+    const statusClause = showAll ? '' : "AND s.status NOT IN ('RESOLVED', 'CANCELLED')";
     const isDemo = (await demoMode(req)) ? 1 : 0;
-    const rawAlerts = await dbAll(query, [isDemo]);
-    const alerts = [];
-    for (const alert of rawAlerts) {
-      if (!(await visible(req, alert))) continue;
-      const events = await dbAll('SELECT action,at,note,actor FROM safety_events WHERE subject=? ORDER BY id', [alert.id]);
+
+    let rawAlerts;
+    if (req.staff.role === 'qrt') {
+      rawAlerts = await dbAll(
+        `SELECT s.* FROM sos_alerts s
+         WHERE s.demo_only = ? ${statusClause}
+           AND EXISTS (
+             SELECT 1 FROM qrt_assignments qa
+             WHERE qa.emergency_id = s.id AND qa.responder_id = ? AND qa.status NOT IN ('resolved','rejected')
+           )
+         ORDER BY s.created_at DESC`,
+        [isDemo, req.staff.id],
+      );
+    } else {
+      const staffCampus = await campus(req.staff.id);
+      rawAlerts = await dbAll(
+        `SELECT s.* FROM sos_alerts s
+         LEFT JOIN users u ON u.id = s.user_id
+         WHERE s.demo_only = ? ${statusClause}
+           AND (u.college_name IS NULL OR lower(trim(u.college_name)) = ?)
+         ORDER BY s.created_at DESC`,
+        [isDemo, staffCampus],
+      );
+    }
+
+    if (rawAlerts.length === 0) {
+      return res.json({ success: true, alerts: [] });
+    }
+
+    const ids = rawAlerts.map((a) => a.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const [allEvents, allLocations] = await Promise.all([
+      dbAll(`SELECT subject,action,at,note,actor FROM safety_events WHERE subject IN (${placeholders}) ORDER BY id`, ids),
+      dbAll(`SELECT sos_id,latitude,longitude,accuracy,received_at FROM sos_locations WHERE sos_id IN (${placeholders}) ORDER BY id DESC`, ids),
+    ]);
+
+    const eventsBySos = new Map();
+    for (const ev of allEvents) {
+      if (!eventsBySos.has(ev.subject)) eventsBySos.set(ev.subject, []);
+      eventsBySos.get(ev.subject).push({ action: ev.action, at: ev.at, note: ev.note, actor: ev.actor });
+    }
+    const latestLocBySos = new Map();
+    for (const loc of allLocations) {
+      if (!latestLocBySos.has(loc.sos_id)) latestLocBySos.set(loc.sos_id, loc);
+    }
+
+    const alerts = rawAlerts.map((alert) => {
+      const events = eventsBySos.get(alert.id) || [];
       if (['RESOLVED', 'CANCELLED'].includes(alert.status)) {
-        alerts.push({ id: alert.id, status: alert.status, created_at: alert.created_at, events: events.map(({ action, at }) => ({ action, at })) });
-        continue;
+        return { id: alert.id, status: alert.status, created_at: alert.created_at, events: events.map(({ action, at }) => ({ action, at })) };
       }
       alert.events = req.staff.role === 'officer' ? events : events.map(({ action, at }) => ({ action, at }));
-      const latest = await dbGet('SELECT latitude,longitude,accuracy,received_at FROM sos_locations WHERE sos_id=? ORDER BY id DESC LIMIT 1', [alert.id]);
+      const latest = latestLocBySos.get(alert.id);
       alert.updated = latest?.received_at || (Number.isFinite(alert.latitude) && Number.isFinite(alert.longitude) ? alert.created_at : null);
       alert.accuracy = latest?.accuracy ?? null;
       if (latest) {
@@ -203,8 +244,8 @@ router.get('/active', async (req, res) => {
       else if (typeof isoCreated === 'string' && !isoCreated.endsWith('Z') && !isoCreated.includes('T') && !isoCreated.includes('+')) {
         isoCreated = isoCreated.replace(' ', 'T') + 'Z';
       }
-      alerts.push({ ...alert, created_at: isoCreated });
-    }
+      return { ...alert, created_at: isoCreated };
+    });
     return res.json({ success: true, alerts });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -240,43 +281,6 @@ router.post('/trigger', async (req, res) => {
   };
 
   try {
-    await dbRun(
-      `INSERT INTO sos_alerts (id, user_id, user_name, latitude, longitude, location_name, help_origin_location, help_origin_lat, help_origin_lng, transit_distance, status, assigned_unit, eta_seconds, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        alertRecord.id,
-        alertRecord.user_id,
-        alertRecord.user_name,
-        alertRecord.latitude,
-        alertRecord.longitude,
-        alertRecord.location_name,
-        alertRecord.help_origin_location,
-        alertRecord.help_origin_lat,
-        alertRecord.help_origin_lng,
-        alertRecord.transit_distance,
-        alertRecord.status,
-        alertRecord.assigned_unit,
-        alertRecord.eta_seconds,
-        alertRecord.created_at,
-      ],
-    );
-    await dbRun('INSERT INTO mobile_sos_sessions (sos_id,token_hash) VALUES (?,?)', [
-      id,
-      createHash('sha256').update(trackingToken).digest('hex'),
-    ]);
-    if (hasGps) {
-      await dbRun('INSERT INTO sos_locations (sos_id,user_id,latitude,longitude,accuracy) VALUES (?,?,?,?,?)', [
-        id,
-        targetUserId,
-        latitude,
-        longitude,
-        req.body.accuracy ?? null,
-      ]);
-    }
-
-    const fallbackSubscriber = (await getWhatsAppSubscribers())[0]?.phone || '';
-    const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
-    const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
     let acousticTriage = null;
     let screamPrediction = null;
     if (req.body.audio_base64 || req.body.wav_base64) {
@@ -289,15 +293,18 @@ router.post('/trigger', async (req, res) => {
       }
     }
     try {
-      acousticTriage = await classifyAcousticDistressTelemetry({
-        audioTranscript: req.body.voice_transcript || '',
-        soundEventDescription: screamPrediction
-          ? `Trained Scream Model: ${screamPrediction.threat_level} (${Math.round((screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) * 100)}%)`
-          : (req.body.voice_transcript ? 'Mobile Voice SOS Trigger' : 'Mobile SOS Emergency Trigger'),
-        decibelSpike: req.body.decibel_spike !== undefined ? Number(req.body.decibel_spike) : (screamPrediction?.is_scream ? 88 : 75),
-        frequencyProfile: screamPrediction ? 'trained_scream_mlp' : 'mobile_mic_distress',
-        durationSeconds: 3,
-      });
+      acousticTriage = await Promise.race([
+        classifyAcousticDistressTelemetry({
+          audioTranscript: req.body.voice_transcript || '',
+          soundEventDescription: screamPrediction
+            ? `Trained Scream Model: ${screamPrediction.threat_level} (${Math.round((screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) * 100)}%)`
+            : (req.body.voice_transcript ? 'Mobile Voice SOS Trigger' : 'Mobile SOS Emergency Trigger'),
+          decibelSpike: req.body.decibel_spike !== undefined ? Number(req.body.decibel_spike) : (screamPrediction?.is_scream ? 88 : 75),
+          frequencyProfile: screamPrediction ? 'trained_scream_mlp' : 'mobile_mic_distress',
+          durationSeconds: 3,
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
     } catch (triageErr) {
       console.warn('[AGNES ACOUSTIC TRIAGE]', triageErr.message);
     }
@@ -312,40 +319,70 @@ router.post('/trigger', async (req, res) => {
     const directive = acousticTriage?.tactical_directive || acousticTriage?.recommended_response || 'Dispatch QRT unit and verify caller safety.';
     const agnesContext = req.body.agnes_context || `Voice Threat: ${effectiveThreatLevel} (AI Score ${aiScore}/100)`;
     const triagePayload = JSON.stringify({ threat_level: effectiveThreatLevel, ai_score: aiScore, directive });
-    try {
-      await dbRun('UPDATE sos_alerts SET acoustic_triage = ? WHERE id = ?', [triagePayload, alertRecord.id]);
-    } catch {}
 
+    await Promise.all([
+      dbRun(
+        `INSERT INTO sos_alerts (id, user_id, user_name, latitude, longitude, location_name, help_origin_location, help_origin_lat, help_origin_lng, transit_distance, status, assigned_unit, eta_seconds, acoustic_triage, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          alertRecord.id,
+          alertRecord.user_id,
+          alertRecord.user_name,
+          alertRecord.latitude,
+          alertRecord.longitude,
+          alertRecord.location_name,
+          alertRecord.help_origin_location,
+          alertRecord.help_origin_lat,
+          alertRecord.help_origin_lng,
+          alertRecord.transit_distance,
+          alertRecord.status,
+          alertRecord.assigned_unit,
+          alertRecord.eta_seconds,
+          triagePayload,
+          alertRecord.created_at,
+        ],
+      ),
+      dbRun('INSERT INTO mobile_sos_sessions (sos_id,token_hash) VALUES (?,?)', [
+        id,
+        createHash('sha256').update(trackingToken).digest('hex'),
+      ]),
+      hasGps
+        ? dbRun('INSERT INTO sos_locations (sos_id,user_id,latitude,longitude,accuracy) VALUES (?,?,?,?,?)', [
+            id,
+            targetUserId,
+            latitude,
+            longitude,
+            req.body.accuracy ?? null,
+          ])
+        : Promise.resolve(),
+    ]);
+
+    const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
+    const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || linkedWaPhone || '';
     const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}${agnesContext ? `\n*Acoustic triage:* ${agnesContext}` : ''}${hasGps ? `\n*GPS Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}` : ''}\n*Status:* Awaiting security acknowledgement`;
-    const greenApiPromise = sendGreenApiWhatsApp(waBody, recipientPhone);
-    const twilioSmsPromise = (async () => {
-      const client = getTwilioClient();
-      const fromPhone = process.env.TWILIO_PHONE_NUMBER;
-      const digitsOnly = String(recipientPhone || '').replace(/[^0-9]/g, '');
-      const formattedTo = digitsOnly.length === 10 ? `+91${digitsOnly}` : digitsOnly ? `+${digitsOnly}` : '';
-      if (client && fromPhone && formattedTo) {
-        try {
-          const smsResult = await client.messages.create({ body: waBody, from: fromPhone, to: formattedTo });
-          console.log('[TWILIO SMS SUCCESS]', smsResult.sid);
-          return `SENT (SID: ${smsResult.sid})`;
-        } catch (smsErr) {
-          console.error('[TWILIO SMS ERROR]', smsErr.message);
-          return `FAILED: ${smsErr.message}`;
+
+    // Dispatch WhatsApp & Twilio SMS asynchronously so the SOS button responds immediately
+    void (async () => {
+      const target = recipientPhone || (await getWhatsAppSubscribers())[0]?.phone || '';
+      const greenApiPromise = sendGreenApiWhatsApp(waBody, target);
+      const twilioSmsPromise = (async () => {
+        const client = getTwilioClient();
+        const fromPhone = process.env.TWILIO_PHONE_NUMBER;
+        const digitsOnly = String(target || '').replace(/[^0-9]/g, '');
+        const formattedTo = digitsOnly.length === 10 ? `+91${digitsOnly}` : digitsOnly ? `+${digitsOnly}` : '';
+        if (client && fromPhone && formattedTo) {
+          try {
+            const smsResult = await client.messages.create({ body: waBody, from: fromPhone, to: formattedTo });
+            console.log('[TWILIO SMS SUCCESS]', smsResult.sid);
+          } catch (smsErr) {
+            console.error('[TWILIO SMS ERROR]', smsErr.message);
+          }
         }
-      }
-      return 'SKIPPED (Missing Twilio credentials)';
+      })();
+      const [greenApiRes] = await Promise.all([greenApiPromise, twilioSmsPromise]);
+      if (greenApiRes?.success) console.log('[GREEN API WHATSAPP SUCCESS]', greenApiRes.idMessage);
+      else if (greenApiRes && !greenApiRes.success) console.warn('[GREEN API WHATSAPP WARNING]', greenApiRes.error);
     })();
-
-    const [greenApiRes, smsStatus] = await Promise.all([greenApiPromise, twilioSmsPromise]);
-
-    let whatsappStatus = 'SKIPPED';
-    if (greenApiRes && greenApiRes.success) {
-      whatsappStatus = `SENT via Green API (ID: ${greenApiRes.idMessage})`;
-      console.log('[GREEN API WHATSAPP SUCCESS]', greenApiRes.idMessage);
-    } else if (greenApiRes && !greenApiRes.success) {
-      console.warn('[GREEN API WHATSAPP WARNING]', greenApiRes.error);
-      whatsappStatus = `FAILED (Green API): ${greenApiRes.error}`;
-    }
 
     return res.status(201).json({
       success: true,
@@ -355,7 +392,7 @@ router.post('/trigger', async (req, res) => {
       acousticTriage,
       agnesGuidance: null,
       agnesMetrics: null,
-      dispatchAlerts: { sms: smsStatus, whatsapp: whatsappStatus },
+      dispatchAlerts: { sms: 'DISPATCHING', whatsapp: 'DISPATCHING' },
     });
   } catch (error) {
     return res.status(500).json({ error: error.message });

@@ -175,6 +175,7 @@ export function DispatchMap() {
     roster(people.responders);
     setAssignments(response.assignments);
     const activeList = (alerts.alerts || []).filter((r: any) => !['RESOLVED', 'CANCELLED'].includes(r.status));
+    setLivePopupSos((prev: any) => (prev && !activeList.some((r: any) => r.id === prev.id) ? null : prev));
     if (initialPopupLoad.current) {
       initialPopupLoad.current = false;
       activeList.forEach((r: any) => seenPopupIds.current.add(r.id));
@@ -184,7 +185,13 @@ export function DispatchMap() {
       if (unseen) {
         pick(unseen.id);
         setLivePopupSos(unseen);
-        const firstAvail = (people.responders || []).find((u: any) => !u.busy);
+        const firstAvail = (people.responders || [])
+          .filter((u: any) => !u.busy)
+          .sort((a: any, b: any) => {
+            const da = fixed(a.position) && fixed(unseen) ? point(a.position).distanceTo(point(unseen)) : Infinity;
+            const db = fixed(b.position) && fixed(unseen) ? point(b.position).distanceTo(point(unseen)) : Infinity;
+            return da - db;
+          })[0];
         setPopupResponderId(firstAvail?.id || '');
       }
     }
@@ -232,6 +239,15 @@ export function DispatchMap() {
   const distance = (u: any) =>
     fixed(u.position) && fixed(current) ? point(u.position).distanceTo(point(current)) : Infinity;
   const ranked = units.filter((u) => !u.busy).sort((a, b) => distance(a) - distance(b));
+  const sortedUnits = [...units].sort((a, b) => Number(a.busy) - Number(b.busy) || distance(a) - distance(b));
+  const popupDistance = (u: any) =>
+    fixed(u.position) && fixed(livePopupSos) ? point(u.position).distanceTo(point(livePopupSos)) : Infinity;
+  const popupRanked = units.filter((u) => !u.busy).sort((a, b) => popupDistance(a) - popupDistance(b));
+  useEffect(() => {
+    if (livePopupSos && popupRanked[0]?.id) {
+      setPopupResponderId(popupRanked[0].id);
+    }
+  }, [livePopupSos?.id, popupRanked[0]?.id]);
   const [feedback, report] = useState('');
   const [agnes, setAgnes] = useState<any>(null);
   const [agnesBusy, setAgnesBusy] = useState(false);
@@ -314,32 +330,35 @@ export function DispatchMap() {
           }
         }}
       />
-      {units.length > 0 && (
+      {sortedUnits.length > 0 && (
         <div className="safety-row" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-          {units.map((u) => (
-            <button
-              key={u.id}
-              type="button"
-              onClick={() => {
-                setClickedUnit(u);
-                setSelectedResponderId(u.id);
-                setPopupResponderId(u.id);
-                report(`Selected QRT: ${u.name} (${u.id})${u.busy ? ' · Busy' : ' · Available'}`);
-              }}
-              style={{
-                padding: '0.35rem 0.65rem',
-                borderRadius: '999px',
-                border: selectedResponderId === u.id ? '2px solid #165cb7' : '1px solid #d6c8b8',
-                background: u.busy ? '#f5ede2' : '#eef5ff',
-                color: '#1f1b16',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              {u.id} · {u.busy ? 'Busy' : 'Available'}
-            </button>
-          ))}
+          {sortedUnits.map((u) => {
+            const dist = distance(u);
+            return (
+              <button
+                key={u.id}
+                type="button"
+                onClick={() => {
+                  setClickedUnit(u);
+                  setSelectedResponderId(u.id);
+                  setPopupResponderId(u.id);
+                  report(`Selected QRT: ${u.name} (${u.id})${u.busy ? ' · Busy' : ' · Available'}`);
+                }}
+                style={{
+                  padding: '0.35rem 0.65rem',
+                  borderRadius: '999px',
+                  border: selectedResponderId === u.id ? '2px solid #165cb7' : '1px solid #d6c8b8',
+                  background: u.busy ? '#f5ede2' : '#eef5ff',
+                  color: '#1f1b16',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {u.id} · {isFinite(dist) ? `${Math.round(dist)}m · ` : ''}{u.busy ? 'Busy' : 'Available'}
+              </button>
+            );
+          })}
         </div>
       )}
       {clickedUnit && current && !closed(current) && !selectedAssignment && (
@@ -467,26 +486,43 @@ export function DispatchMap() {
                   </div>
                 );
               })()}
-              {ranked.length > 0 ? (
+              {popupRanked.length > 0 ? (
                 <div className="space-y-2 pt-1">
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">
+                        Nearest Free QRT Recommended
+                      </span>
+                      <strong className="text-xs text-espresso-900">
+                        {popupRanked[0].name} ({popupRanked[0].id})
+                      </strong>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-bold text-[11px] shrink-0">
+                      {isFinite(popupDistance(popupRanked[0])) ? `${Math.round(popupDistance(popupRanked[0]))} m away` : 'Free'}
+                    </span>
+                  </div>
                   <label className="block font-bold text-espresso-900">
-                    Select QRT Responder
+                    Select Nearest QRT Responder
                     <select
                       className="mt-1 w-full p-2.5 border border-sand-300 rounded-xl bg-white"
-                      value={popupResponderId || ranked[0].id}
+                      value={popupRanked.some((u) => u.id === popupResponderId) ? popupResponderId : popupRanked[0].id}
                       onChange={(e) => setPopupResponderId(e.target.value)}
                     >
-                      {ranked.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.id})
-                        </option>
-                      ))}
+                      {popupRanked.map((u) => {
+                        const d = popupDistance(u);
+                        return (
+                          <option key={u.id} value={u.id}>
+                            {u.name} ({u.id}){isFinite(d) ? ` · ${Math.round(d)} m away` : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </label>
                   <button
                     type="button"
                     onClick={async () => {
-                      await send('/assignments', { emergency_id: livePopupSos.id, responder_id: popupResponderId || ranked[0].id });
+                      const targetUnit = popupRanked.some((u) => u.id === popupResponderId) ? popupResponderId : popupRanked[0].id;
+                      await send('/assignments', { emergency_id: livePopupSos.id, responder_id: targetUnit });
                       setLivePopupSos(null);
                     }}
                     className="w-full py-3 bg-terracotta-500 hover:bg-terracotta-600 text-white font-bold rounded-2xl text-xs transition-colors shadow-warm-md"

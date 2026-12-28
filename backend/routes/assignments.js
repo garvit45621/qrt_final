@@ -46,8 +46,7 @@ router.put('/position', allowRoles('qrt'), (req, res) => {
   res.json({ success: true });
 });
 
-const present = async (row) => {
-  const sos = await dbGet('SELECT status, assigned_unit, acoustic_triage FROM sos_alerts WHERE id = ?', [row.emergency_id]);
+const formatAssignment = (row, sos) => {
   const closed =
     ['rejected', 'resolved'].includes(row.status) || ['RESOLVED', 'CANCELLED'].includes(sos?.status);
   const sosStatus = sos?.status || (row.status === 'resolved' ? 'RESOLVED' : null);
@@ -56,6 +55,9 @@ const present = async (row) => {
   const events = await dbAll("SELECT action,note,at FROM safety_events WHERE subject=? AND action IN ('responder_note','agnes_plan_generated','agnes_plan_accepted','agnes_plan_revised','notify_dispatch','request_backup') ORDER BY id DESC LIMIT 30", [row.emergency_id]);
   return {
     ...row,
+    sos_status_raw: undefined,
+    sos_assigned_unit: undefined,
+    sos_acoustic_triage: undefined,
     sos_status: sosStatus,
     sos_resolved: sosStatus === 'RESOLVED',
     acoustic_triage: sos?.acoustic_triage || null,
@@ -71,45 +73,69 @@ const present = async (row) => {
   };
 };
 
+const present = async (row) => {
+  const sos = await dbGet('SELECT status, assigned_unit, acoustic_triage FROM sos_alerts WHERE id = ?', [row.emergency_id]);
+  return formatAssignment(row, sos);
+};
+
 router.get('/responders', allowRoles('officer'), async (req, res) => {
   if (await demoMode(req)) return res.json({ responders: [] });
   for (const [id, p] of positions) if (Date.now() - p.at > 90000) positions.delete(id);
-  const users = await dbAll(
-    "SELECT id, name FROM users WHERE role = 'qrt' AND disabled = 0 AND registration_pending=0 AND passkey LIKE 'scrypt:%'",
+  const staffCampus = await campus(req.staff.id);
+  const rows = await dbAll(
+    `SELECT u.id, u.name,
+            EXISTS(
+              SELECT 1 FROM qrt_assignments qa
+              WHERE qa.responder_id = u.id AND qa.status NOT IN ('resolved', 'rejected')
+            ) AS busy
+     FROM users u
+     WHERE u.role = 'qrt'
+       AND u.disabled = 0
+       AND u.registration_pending = 0
+       AND u.passkey LIKE 'scrypt:%'
+       AND COALESCE(lower(trim(u.college_name)), '') = ?`,
+    [staffCampus],
   );
-  const responders = [];
-  for (const u of users) {
-    if (!(await sameCampus(u.id, req.staff.id))) continue;
-    const busyRow = await dbGet(
-      "SELECT 1 FROM qrt_assignments WHERE responder_id=? AND status NOT IN ('resolved','rejected')",
-      [u.id],
-    );
-    responders.push({
-      ...u,
+  res.json({
+    responders: rows.map((u) => ({
+      id: u.id,
+      name: u.name,
       position: positions.get(u.id) || DEFAULT_BMSIT_QRT_POSITIONS.get(u.id),
-      busy: Boolean(busyRow),
-    });
-  }
-  res.json({ responders });
+      busy: Boolean(u.busy),
+    })),
+  });
 });
 
 router.get('/', async (req, res) => {
   const isDemo = (await demoMode(req)) ? 1 : 0;
+  const staffCampus = await campus(req.staff.id);
   const rows =
     req.staff.role === 'qrt'
       ? await dbAll(
-          'SELECT * FROM qrt_assignments WHERE responder_id = ? ORDER BY updated_at DESC, created_at DESC',
+          `SELECT a.*, s.status AS sos_status_raw, s.assigned_unit AS sos_assigned_unit, s.acoustic_triage AS sos_acoustic_triage
+           FROM qrt_assignments a
+           LEFT JOIN sos_alerts s ON s.id = a.emergency_id
+           WHERE a.responder_id = ?
+           ORDER BY a.updated_at DESC, a.created_at DESC`,
           [req.staff.id],
         )
       : await dbAll(
-          'SELECT a.* FROM qrt_assignments a JOIN users u ON u.id = a.assigned_by WHERE u.is_demo = ? ORDER BY a.updated_at DESC, a.created_at DESC',
-          [isDemo],
+          `SELECT a.*, s.status AS sos_status_raw, s.assigned_unit AS sos_assigned_unit, s.acoustic_triage AS sos_acoustic_triage
+           FROM qrt_assignments a
+           JOIN users u ON u.id = a.assigned_by
+           LEFT JOIN sos_alerts s ON s.id = a.emergency_id
+           WHERE u.is_demo = ? AND COALESCE(lower(trim(u.college_name)), '') = ?
+           ORDER BY a.updated_at DESC, a.created_at DESC`,
+          [isDemo, staffCampus],
         );
-  const assignments = [];
-  for (const r of rows) {
-    if (req.staff.role !== 'qrt' && !(await sameCampus(r.assigned_by, req.staff.id))) continue;
-    assignments.push(await present(r));
-  }
+  const assignments = rows.map((r) =>
+    formatAssignment(
+      r,
+      r.sos_status_raw != null
+        ? { status: r.sos_status_raw, assigned_unit: r.sos_assigned_unit, acoustic_triage: r.sos_acoustic_triage }
+        : null,
+    ),
+  );
   res.json({ assignments });
 });
 

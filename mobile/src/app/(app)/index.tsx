@@ -13,6 +13,7 @@ import { AnimatedCard } from '../../components/AnimatedCard';
 import { CallSecurityCard } from '../../components/CallSecurityCard';
 import { SosButton } from '../../components/SosButton';
 import { SosStatusCard } from '../../components/SosStatusCard';
+import { FeedbackCard } from '../../components/FeedbackCard';
 import { TopBar } from '../../components/TopBar';
 import { useAuth } from '../../context/AuthContext';
 import { useVoiceSos } from '../../hooks/useVoiceSos';
@@ -267,6 +268,7 @@ export default function HomeScreen() {
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [headerCompact, setHeaderCompact] = useState(false);
   const [openGuide, setOpenGuide] = useState<number | null>(0);
+  const [feedbackDismissedIds, setFeedbackDismissedIds] = useState<string[]>([]);
   const [gpsChipLabel, setGpsChipLabel] = useState('GPS: Tap to check');
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const lastScrollY = useRef(0);
@@ -452,6 +454,15 @@ export default function HomeScreen() {
                 locationError={locationError}
                 onResolve={handleResolve}
               />
+              {activeAlert?.status === 'Resolved' && !feedbackDismissedIds.includes(activeAlert.id) ? (
+                <View style={{ marginTop: 12 }}>
+                  <FeedbackCard
+                    sosId={activeAlert.id}
+                    userId={user?.studentId}
+                    onDone={() => setFeedbackDismissedIds((prev) => [...prev, activeAlert.id])}
+                  />
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -584,6 +595,10 @@ export default function HomeScreen() {
                 </Pressable>
               );
             })}
+          </View>
+
+          <View style={{ marginTop: 20 }}>
+            <FeedbackCard userId={user?.studentId} />
           </View>
         </View>
       </ScrollView>

@@ -165,4 +165,62 @@ router.get('/summary', async (req, res) => {
   }
 });
 
+router.get('/heatmap', async (req, res) => {
+  try {
+    const scope = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const [sosRows, darkSpotRows] = await Promise.all([
+      dbAll(
+        'SELECT id, latitude, longitude, location_name, status, created_at FROM sos_alerts WHERE demo_only = ? ORDER BY created_at DESC LIMIT 200',
+        [scope],
+      ),
+      dbAll(
+        'SELECT id, title, location, latitude, longitude, severity, lumens, status FROM dark_spots WHERE demo_only = ? AND (campus IS NULL OR campus = ?) ORDER BY reported_at DESC LIMIT 200',
+        [scope, staffCampus],
+      ),
+    ]);
+
+    const sosPoints = sosRows
+      .filter(
+        (r) =>
+          r.latitude != null &&
+          r.longitude != null &&
+          Number.isFinite(Number(r.latitude)) &&
+          Number.isFinite(Number(r.longitude)) &&
+          (Number(r.latitude) !== 0 || Number(r.longitude) !== 0),
+      )
+      .map((r) => ({
+        id: r.id,
+        latitude: Number(r.latitude),
+        longitude: Number(r.longitude),
+        location_name: r.location_name || 'Campus Zone',
+        status: r.status,
+      }));
+
+    const darkSpots = darkSpotRows
+      .filter(
+        (d) =>
+          d.latitude != null &&
+          d.longitude != null &&
+          Number.isFinite(Number(d.latitude)) &&
+          Number.isFinite(Number(d.longitude)) &&
+          (Number(d.latitude) !== 0 || Number(d.longitude) !== 0),
+      )
+      .map((d) => ({
+        id: d.id,
+        title: d.title,
+        location: d.location,
+        latitude: Number(d.latitude),
+        longitude: Number(d.longitude),
+        severity: d.severity,
+        lumens: Number(d.lumens ?? 0),
+        status: d.status,
+      }));
+
+    return res.json({ success: true, sosPoints, darkSpots });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 export default router;

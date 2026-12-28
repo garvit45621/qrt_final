@@ -50,13 +50,22 @@ export async function record(subject, actor, action, note = null) {
   }
 }
 
+const campusCache = new Map();
+
 export async function campus(id) {
+  if (!id) return '';
+  const cached = campusCache.get(id);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
   const row = await dbGet('SELECT lower(trim(college_name)) AS campus FROM users WHERE id=?', [id]);
-  return row?.campus || '';
+  const value = row?.campus || '';
+  campusCache.set(id, { value, expiresAt: Date.now() + 60000 });
+  return value;
 }
 
 export async function sameCampus(a, b) {
-  return (await campus(a)) === (await campus(b));
+  if (a === b) return true;
+  const [ca, cb] = await Promise.all([campus(a), campus(b)]);
+  return ca === cb;
 }
 
 const subscribers = new Set();

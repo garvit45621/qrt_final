@@ -207,6 +207,23 @@ export function initDatabase() {
     )
   `);
 
+  // 11. User Feedback Table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_feedback (
+      id TEXT PRIMARY KEY,
+      sos_id TEXT,
+      user_id TEXT,
+      category TEXT NOT NULL DEFAULT 'general',
+      rating INTEGER NOT NULL,
+      tags TEXT NOT NULL DEFAULT '[]',
+      comment TEXT NOT NULL DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  if (isPostgresConfigured()) {
+    void initPostgresSchema().catch((err) => console.warn('[DB] Postgres init warning:', err.message));
+  }
   // Seed Initial Demo Users if Empty
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();
   if (userCount.count === 0) {

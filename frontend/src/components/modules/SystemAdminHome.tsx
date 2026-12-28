@@ -1,9 +1,8 @@
 import { OperationsAdmin } from './CampusOperations';
 import { useEffect, useState } from 'react';
-import { ArrowRight, FileWarning, MapPin, RefreshCw, ShieldCheck, Users, UserRoundCheck } from 'lucide-react';
+import { FileWarning, MapPin, RefreshCw } from 'lucide-react';
 import { staffRequest } from '../../api/client';
 
-type Overview = { collegeName: string; total: number; pending: number; active: number; responders: number };
 type IncidentItem = {
   id: string;
   category: string;
@@ -15,10 +14,8 @@ type IncidentItem = {
   media_url?: string | null;
 };
 
-export function SystemAdminHome({ onOpenStaff }: { onOpenStaff: () => void }) {
-  const [overview, setOverview] = useState<Overview | null>(null);
+export function SystemAdminHome() {
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
-  const [error, setError] = useState('');
 
   const loadIncidents = () => {
     staffRequest('/incidents/anonymous')
@@ -27,41 +24,13 @@ export function SystemAdminHome({ onOpenStaff }: { onOpenStaff: () => void }) {
   };
 
   useEffect(() => {
-    let mounted = true;
-    staffRequest('/staff/overview')
-      .then((result) => {
-        if (mounted) setOverview(result);
-      })
-      .catch((reason) => {
-        if (mounted) setError((reason as Error).message);
-      });
     loadIncidents();
     const timer = setInterval(loadIncidents, 5000);
-    return () => {
-      mounted = false;
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
   }, []);
 
   return (
     <div className="admin-home space-y-6">
-      {error && <p className="account-error" role="alert">{error}</p>}
-      <section className="admin-home-intro">
-        <div>
-          <span className="eyebrow"><span className="eyebrow-line" /> ADMIN</span>
-          <h2>{overview ? overview.collegeName : 'Your college'}</h2>
-          <p>Manage your campus team, review anonymous student incident reports, and oversee operations.</p>
-        </div>
-        <button className="primary-action" type="button" onClick={onOpenStaff}>
-          Manage staff <ArrowRight size={18} />
-        </button>
-      </section>
-      <div className="admin-home-stats" aria-label="College staff overview">
-        <div><Users size={22} /><strong>{overview?.total ?? '—'}</strong><span>Accounts</span></div>
-        <div><UserRoundCheck size={22} /><strong>{overview?.active ?? '—'}</strong><span>Active staff</span></div>
-        <div><ShieldCheck size={22} /><strong>{overview?.pending ?? '—'}</strong><span>Awaiting approval</span></div>
-      </div>
-
       <section className="safety-panel space-y-3" aria-label="Student incident reports">
         <div className="flex items-center justify-between gap-3">
           <div>

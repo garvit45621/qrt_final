@@ -8,6 +8,7 @@ import { dbAll, dbGet } from '../db/adapter.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import {
   generateAgnesRescuePlan,
+  deterministicPhysicalRescueSolver,
   runBaselineDispatch,
   compareAgnesWithBaseline,
   runStandardBenchmarkSuite,
@@ -60,6 +61,100 @@ router.get('/status', (req, res) => {
       'Student Safe Corridor Evacuation Routing',
     ],
   });
+});
+
+// POST /api/agnes/rescue-plan - Synthesize Agnes AI Tactical Rescue Plan
+router.post('/rescue-plan', authenticateStaff, allowRoles('officer', 'qrt'), async (req, res) => {
+  try {
+    const sosId = req.body.sosId;
+    if (!sosId) return res.status(400).json({ error: 'sosId is required' });
+
+    const incident = await dbGet(
+      "SELECT id, user_id, location_name, latitude, longitude, status, acoustic_triage, created_at FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')",
+      [sosId],
+    );
+    if (!incident) return res.status(404).json({ error: 'Active SOS unavailable' });
+
+    if (req.staff.role === 'qrt') {
+      const assigned = await dbGet(
+        "SELECT 1 FROM qrt_assignments WHERE emergency_id = ? AND responder_id = ? AND status NOT IN ('resolved', 'rejected')",
+        [sosId, req.staff.id],
+      );
+      if (!assigned) return res.status(404).json({ error: 'Active SOS unavailable' });
+    } else if (!(await sameCampus(incident.user_id, req.staff.id))) {
+      return res.status(404).json({ error: 'Active SOS unavailable' });
+    }
+
+    const [latestLoc, allResponders, busyRows, hazards] = await Promise.all([
+      dbGet('SELECT latitude, longitude, accuracy, received_at FROM sos_locations WHERE sos_id = ? ORDER BY id DESC LIMIT 1', [sosId]),
+      dbAll("SELECT id, name FROM users WHERE role='qrt' AND disabled=0 AND registration_pending=0"),
+      dbAll("SELECT DISTINCT responder_id FROM qrt_assignments WHERE status NOT IN ('resolved','rejected')"),
+      dbAll(
+        "SELECT title, location, severity, lumens, latitude, longitude FROM dark_spots WHERE status!='Resolved' AND demo_only=0 AND (campus IS NULL OR campus=(SELECT lower(trim(college_name)) FROM users WHERE id=?))",
+        [req.staff.id],
+      ),
+    ]);
+
+    const busySet = new Set(busyRows.map((r) => r.responder_id));
+    const available = [];
+    for (const user of allResponders) {
+      if (busySet.has(user.id)) continue;
+      if (await sameCampus(user.id, req.staff.id)) available.push(user);
+    }
+
+    const targetLat = latestLoc?.latitude ?? incident.latitude;
+    const targetLng = latestLoc?.longitude ?? incident.longitude;
+    const solverIncident = {
+      ...incident,
+      latitude: targetLat ?? 13.1332,
+      longitude: targetLng ?? 77.5670,
+    };
+
+    const agnesUnits = DEFAULT_QRT_UNITS.filter((u) => available.some((a) => a.id === u.id));
+    let agnesPlan;
+    try {
+      agnesPlan = await Promise.race([
+        generateAgnesRescuePlan(solverIncident, hazards, agnesUnits.length ? agnesUnits : DEFAULT_QRT_UNITS),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      ]);
+    } catch {
+      agnesPlan = deterministicPhysicalRescueSolver(solverIncident, hazards, agnesUnits.length ? agnesUnits : DEFAULT_QRT_UNITS);
+    }
+
+    await record(incident.id, req.staff.id, 'agnes_plan_generated');
+
+    return res.json({
+      success: true,
+      plan: {
+        sosId: incident.id,
+        generatedAt: new Date().toISOString(),
+        availableResponders: available,
+        nearbyReports: hazards.filter((h) => h.location.toLowerCase() === (incident.location_name || '').toLowerCase()),
+        guidance: agnesPlan?.student_guidance?.action || 'Follow illuminated pathways to reach the person safely.',
+        location: {
+          name: incident.location_name || 'Campus',
+          latitude: targetLat ?? null,
+          longitude: targetLng ?? null,
+          accuracy: latestLoc?.accuracy ?? null,
+          updatedAt: latestLoc?.received_at ?? incident.created_at,
+        },
+        severity: incident.acoustic_triage || 'HIGH',
+        etaSeconds: agnesPlan?.metrics?.eta_seconds ?? 90,
+        distanceMeters: agnesPlan?.metrics?.transit_distance_meters ?? 250,
+        safetyScore: agnesPlan?.metrics?.route_safety_score ?? 88,
+        waypoints: agnesPlan?.waypoints || [],
+        hazardsToAvoid: hazards.slice(0, 5).map((h) => ({
+          title: h.title,
+          location: h.location,
+          severity: h.severity,
+          lumens: h.lumens,
+        })),
+        warnings: agnesPlan?.tactical_mitigations || [],
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
 });
 
 // POST /api/agnes/compare-baseline - Compare Agnes AI vs. Baseline side-by-side
