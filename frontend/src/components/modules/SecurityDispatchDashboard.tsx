@@ -3,7 +3,7 @@ import { useDialogFocus } from '../motion/useDialogFocus';
 import { Shield, AlertTriangle, Clock, MapPin, CheckCircle2, ChevronRight, UserPlus, Phone, Radio, Filter, ArrowUpRight, Navigation, FileText, Copy, Check, ExternalLink, RefreshCw, Trash2, LightbulbOff, Sparkles } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { staffRequest } from '../../api/client';
-import { apiTriggerSOS, apiFetchActiveSOSAlerts, apiResolveSOS, apiClearAllSOS, reverseGeocodeLocation, calculateHaversineDistance, apiFetchIncidents, apiFetchDarkSpots } from '../../api/client';
+import { apiTriggerSOS, apiFetchActiveSOSAlerts, apiAcknowledgeSOS, apiResolveSOS, apiClearAllSOS, reverseGeocodeLocation, calculateHaversineDistance, apiFetchIncidents, apiFetchDarkSpots } from '../../api/client';
 
 function formatLocalTimestamp(rawTime?: string): { timeStr: string; fullStr: string; elapsedStr: string } {
   const now = new Date();
@@ -61,10 +61,15 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     staffRequest('/assignments/responders').then(data => { setResponders(data.responders); setResponderId(data.responders[0]?.id || ''); }).catch(error => setDispatchError(error.message));
   }, [assignModal]);
   const [reportModal, setReportModal] = useState(false);
+  const [livePopupIncident, setLivePopupIncident] = useState<any | null>(null);
+  const seenSosIdsRef = useRef<Set<string>>(new Set());
+  const initialSosLoadRef = useRef(true);
   const assignmentPanel = useRef<HTMLDivElement>(null);
   const reportPanel = useRef<HTMLDivElement>(null);
+  const livePopupPanel = useRef<HTMLDivElement>(null);
   useDialogFocus(assignModal, assignmentPanel, () => setAssignModal(false));
   useDialogFocus(reportModal, reportPanel, () => setReportModal(false));
+  useDialogFocus(!!livePopupIncident, livePopupPanel, () => setLivePopupIncident(null));
   const [copiedReport, setCopiedReport] = useState(false);
 
   const [incidents, setIncidents] = useState<any[]>([]);
@@ -199,6 +204,19 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
         return timeB - timeA;
       });
     });
+
+    if (initialSosLoadRef.current) {
+      initialSosLoadRef.current = false;
+      mappedSos.forEach((sos) => seenSosIdsRef.current.add(sos.id));
+      return;
+    }
+
+    const unseenSos = mappedSos.find((sos) => !seenSosIdsRef.current.has(sos.id));
+    if (unseenSos) {
+      mappedSos.forEach((sos) => seenSosIdsRef.current.add(sos.id));
+      setSelectedIncident(unseenSos);
+      setLivePopupIncident(unseenSos);
+    }
   };
 
   useEffect(() => {
@@ -271,8 +289,26 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
       console.warn('Backend offline, adding to live dashboard stream');
     }
 
+    seenSosIdsRef.current.add(newRecord.id);
     setIncidents((prev) => [newRecord, ...prev]);
     setSelectedIncident(newRecord);
+    setLivePopupIncident(newRecord);
+  };
+
+  const handleAcknowledgeSOS = async (id: string) => {
+    try {
+      await apiAcknowledgeSOS(id);
+    } catch (e) {}
+
+    setIncidents((prev) =>
+      prev.map((inc) => (inc.id === id ? { ...inc, lifecycle: 'ACKNOWLEDGED' } : inc))
+    );
+    if (selectedIncident && selectedIncident.id === id) {
+      setSelectedIncident((prev: any) => ({ ...prev, lifecycle: 'ACKNOWLEDGED' }));
+    }
+    if (livePopupIncident && livePopupIncident.id === id) {
+      setLivePopupIncident(null);
+    }
   };
 
   const handleResolveSOS = async (id: string) => {
@@ -284,6 +320,9 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     if (selectedIncident && selectedIncident.id === id) {
       setSelectedIncident(null);
     }
+    if (livePopupIncident && livePopupIncident.id === id) {
+      setLivePopupIncident(null);
+    }
   };
 
   const handleClearAllSOS = async () => {
@@ -293,6 +332,7 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
 
     setIncidents([]);
     setSelectedIncident(null);
+    setLivePopupIncident(null);
   };
 
   const updateLifecycle = (id: string, newStage: string) => {
@@ -324,7 +364,7 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
           ? {
               ...inc,
               assignedOfficer: responderName,
-              lifecycle: 'Assigned',
+              lifecycle: 'RESPONDER_ON_THE_WAY',
               helpOriginLocation: updatedHelpOrigin,
               helpOriginName: updatedHelpOrigin,
               helpOriginCoords: 'Agnes proposed origin',
@@ -337,7 +377,7 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
       setSelectedIncident((prev: any) => ({
         ...prev,
         assignedOfficer: responderName,
-        lifecycle: 'Assigned',
+        lifecycle: 'RESPONDER_ON_THE_WAY',
         helpOriginLocation: updatedHelpOrigin,
         helpOriginName: updatedHelpOrigin,
         helpOriginCoords: 'Agnes proposed origin',
@@ -414,104 +454,44 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
         </div>
       </section>
       <div className="ops-toolbar">
-        <div><h2>Incident monitor</h2><p>Review incoming reports and manage response assignments.</p></div>
+        <div><h2>Incident monitor</h2><p>Automatically displays a live pop-up when an incoming SOS alert arrives.</p></div>
         {!demoMode && <div className="ops-actions">
           <button className="ops-action secondary" onClick={() => { if (window.confirm('Clear all SOS alerts? This may remove active alerts.')) void handleClearAllSOS(); }}><Trash2 size={16}/> Clear SOS alerts</button>
         </div>}
       </div>
       {demoMode && <p className="account-message" role="status">Demo workspace: the incident stream below contains reference data. Emergency dispatch is disabled here.</p>}
 
-      {/* Incident Feed & Detail Inspector Layout */}
+      {/* Live SOS Monitor & Detail Inspector Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Incident Stream Feed */}
+        {/* Live Pop-up Monitor (replaces Incident Stream) */}
         <div className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-serif text-xl font-bold text-espresso-900">Incident stream</h3>
-            <div className="flex items-center gap-2 text-xs font-semibold text-espresso-600">
-              <Filter className="w-4 h-4 text-terracotta-500" /> Sorted by Real SOS Signals & Severity
+            <h3 className="font-serif text-xl font-bold text-espresso-900">Live SOS alert monitor</h3>
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
+              <Radio className="w-4 h-4 animate-pulse text-crimson-500" /> Live pop-up armed (3s polling)
             </div>
           </div>
 
-          <div className="space-y-4">
+          <div className="bg-sand-50 p-10 rounded-3xl border border-dashed border-sand-300 text-center space-y-5">
+            <div className="w-16 h-16 bg-sand-200 text-terracotta-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
+              <Radio className="w-8 h-8 animate-pulse text-crimson-500" />
+            </div>
             {incidents.length === 0 ? (
-              <div className="bg-sand-50 p-10 rounded-3xl border border-dashed border-sand-300 text-center space-y-4">
-                <div className="w-16 h-16 bg-sand-200 text-terracotta-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
-                  <Radio className="w-8 h-8 animate-pulse text-crimson-500" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="font-serif text-lg font-bold text-espresso-900">No incidents yet</h4>
-                  <p className="text-xs text-espresso-600 max-w-md mx-auto">
-                    Verified SOS alerts, incident reports and hazards will appear here when received.
-                  </p>
-                </div>
+              <div className="space-y-1">
+                <h4 className="font-serif text-lg font-bold text-espresso-900">Standing By for Live SOS Signals</h4>
+                <p className="text-xs text-espresso-600 max-w-md mx-auto">
+                  Incoming SOS alerts will automatically trigger a live pop-up with distress coordinates, Help Origin telemetry, and one-click QRT dispatch.
+                </p>
               </div>
             ) : (
-              incidents.map((inc) => (
-                <div
-                  key={inc.id}
-                  onClick={() => setSelectedIncident(inc)}
-                  className={`p-6 rounded-3xl border transition-all cursor-pointer ${
-                    selectedIncident?.id === inc.id
-                      ? 'border-terracotta-500 bg-white ring-2 ring-terracotta-500/20 shadow-warm-md'
-                      : 'border-sand-300 bg-white hover:border-sand-400 shadow-warm-sm'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-4 mb-3">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="font-mono text-xs font-bold text-terracotta-600">{inc.id}</span>
-                        <span
-                          className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
-                            inc.severity === 'critical'
-                              ? 'bg-crimson-100 text-crimson-800 border border-crimson-200'
-                              : inc.severity === 'high'
-                              ? 'bg-ochre-100 text-ochre-800 border border-ochre-200'
-                              : 'bg-emerald-100 text-emerald-800'
-                          }`}
-                        >
-                          {inc.severity} priority{inc.aiScore != null ? ` • AI Score ${inc.aiScore}` : ''}
-                        </span>
-                      </div>
-                      <h4 className="font-serif text-lg font-bold text-espresso-900">{inc.title}</h4>
-                    </div>
-
-                    {/* SLA Countdown Timer */}
-                    <div className="text-right">
-                      <div className="flex items-center gap-1 font-mono text-xs font-bold text-crimson-600 bg-crimson-50 px-2.5 py-1 rounded-lg border border-crimson-100">
-                        <Clock className="w-3.5 h-3.5" /> SLA: {inc.slaCountdown}
-                      </div>
-                      <span className="text-[10px] text-espresso-400">{inc.time}</span>
-                    </div>
-                  </div>
-
-                  {/* Target SOS Location */}
-                  <div className="text-xs text-espresso-700 flex items-center gap-1.5 mb-2">
-                    <MapPin className="w-3.5 h-3.5 text-crimson-500 shrink-0" />
-                    <span className="font-semibold text-espresso-900">Distress Target:</span> {inc.location}
-                  </div>
-
-                  {/* Help Origin Location Badge */}
-                  <div className="text-xs text-espresso-700 flex items-center gap-1.5 mb-4 bg-sand-50 p-2.5 rounded-xl border border-sand-200">
-                    <Navigation className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="font-semibold text-espresso-900">Help Came From (Origin):</span>
-                    <span className="font-mono text-espresso-700 truncate">{inc.helpOriginLocation}</span>
-                  </div>
-
-                  {/* Lifecycle Pipeline Progress */}
-                  <div className="flex items-center justify-between pt-3 border-t border-sand-200 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="text-espresso-400">Status:</span>
-                      <span className="font-bold text-espresso-900 bg-sand-100 px-2.5 py-0.5 rounded-md">
-                        {inc.lifecycle}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-espresso-400">Assigned Unit:</span>
-                      <span className="font-semibold text-terracotta-700">{inc.assignedOfficer}</span>
-                    </div>
-                  </div>
-                </div>
-              ))
+              <div className="space-y-2">
+                <h4 className="font-serif text-lg font-bold text-espresso-900">
+                  {incidents.length} Active {incidents.length === 1 ? 'Alert' : 'Alerts'} Monitored
+                </h4>
+                <p className="text-xs text-espresso-600 max-w-md mx-auto">
+                  Latest: <span className="font-semibold text-espresso-900">{incidents[0].title}</span> ({incidents[0].id})
+                </p>
+              </div>
             )}
           </div>
         </div>
@@ -719,6 +699,83 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 className="px-5 py-3 bg-sand-100 hover:bg-sand-200 text-espresso-800 font-bold rounded-2xl text-xs transition-colors border border-sand-300"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live SOS Alert Pop-up Modal */}
+      {livePopupIncident && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/70 backdrop-blur-sm">
+          <div ref={livePopupPanel} role="dialog" aria-modal="true" aria-label="Live SOS Distress Alert" tabIndex={-1} className="workspace-dialog bg-white rounded-3xl max-w-lg w-full p-6 border-2 border-crimson-500 shadow-warm-lg space-y-5">
+            <div className="flex items-start justify-between gap-4 border-b border-sand-200 pb-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-crimson-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                    <Radio className="w-3 h-3 animate-pulse" /> Live SOS Pop-up
+                  </span>
+                  <span className="font-mono text-xs font-bold text-terracotta-600">{livePopupIncident.id}</span>
+                  <span className="text-[11px] font-bold text-espresso-600">AI Score {livePopupIncident.aiScore}</span>
+                </div>
+                <h3 className="font-serif text-xl font-bold text-espresso-900">{livePopupIncident.title}</h3>
+                <p className="text-xs text-espresso-500">{livePopupIncident.caller} · {livePopupIncident.time}</p>
+              </div>
+              <button aria-label="Dismiss live SOS pop-up" onClick={() => setLivePopupIncident(null)} className="text-espresso-400 hover:text-espresso-900 font-bold">
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-2xl bg-crimson-50 border border-crimson-200 space-y-1">
+                <span className="text-[11px] font-bold uppercase text-crimson-700 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" /> Distress Target Location
+                </span>
+                <p className="font-semibold text-espresso-900">{livePopupIncident.location}</p>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-sand-50 border border-sand-200 space-y-1">
+                <span className="text-[11px] font-bold uppercase text-emerald-700 flex items-center gap-1.5">
+                  <Navigation className="w-3.5 h-3.5" /> Help Origin & Transit
+                </span>
+                <p className="font-semibold text-espresso-900">{livePopupIncident.helpOriginLocation}</p>
+                <p className="text-espresso-600 font-mono">Transit: {livePopupIncident.transitDistance}</p>
+              </div>
+
+              <div className="flex items-center justify-between pt-1 text-xs">
+                <span className="text-espresso-500">Assigned Unit: <strong className="text-espresso-900">{livePopupIncident.assignedOfficer}</strong></span>
+                <span className="font-bold text-crimson-700">SLA: {livePopupIncident.slaCountdown}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button
+                onClick={() => handleAcknowledgeSOS(livePopupIncident.id)}
+                className="px-4 py-3 bg-espresso-900 hover:bg-espresso-800 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-warm-md"
+              >
+                <Check className="w-4 h-4" /> Accept / Acknowledge
+              </button>
+              <button
+                onClick={() => {
+                  setSelectedIncident(livePopupIncident);
+                  setLivePopupIncident(null);
+                  setAssignModal(true);
+                }}
+                className="flex-1 py-3 bg-terracotta-500 hover:bg-terracotta-600 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-2 shadow-warm-md"
+              >
+                <UserPlus className="w-4 h-4" /> Dispatch QRT Unit
+              </button>
+              <button
+                onClick={() => handleResolveSOS(livePopupIncident.id)}
+                className="px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-warm-md"
+              >
+                <CheckCircle2 className="w-4 h-4" /> Resolve
+              </button>
+              <button
+                onClick={() => setLivePopupIncident(null)}
+                className="px-4 py-3 bg-sand-100 hover:bg-sand-200 text-espresso-800 font-bold rounded-2xl text-xs transition-colors border border-sand-300"
+              >
+                Dismiss
               </button>
             </div>
           </div>

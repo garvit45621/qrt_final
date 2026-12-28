@@ -10,7 +10,11 @@ const router = express.Router();
 router.use((req, res, next) => {
   if (req.method !== 'GET' && demoMode(req)) return res.status(403).json({ error: 'Demo accounts cannot change or send SOS alerts.' });
   if (req.method === 'POST' && req.path === '/trigger') return next();
-  return authenticateStaff(req, res, () => allowRoles('officer')(req, res, next));
+  if (req.method === 'GET' && /^\/[^/]+\/status$/.test(req.path)) return next();
+  const roles = (req.method === 'GET' && req.path === '/active') || (req.method === 'POST' && (req.path.endsWith('/resolve') || req.path.endsWith('/acknowledge')))
+    ? ['officer', 'qrt']
+    : ['officer'];
+  return authenticateStaff(req, res, () => allowRoles(...roles)(req, res, next));
 });
 
 // Helper to initialize Twilio client safely
@@ -265,12 +269,42 @@ router.post('/clear-all', (req, res) => {
   }
 });
 
+// GET /api/sos/:id/status - Public read-only status check for mobile app polling
+router.get('/:id/status', (req, res) => {
+  const { id } = req.params;
+  try {
+    const row = db.prepare('SELECT status FROM sos_alerts WHERE id = ?').get(id);
+    if (!row) {
+      return res.status(404).json({ error: 'SOS alert not found' });
+    }
+    return res.json({ status: row.status });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/sos/:id/acknowledge - Mark SOS alert as ACKNOWLEDGED
+router.post('/:id/acknowledge', (req, res) => {
+  const { id } = req.params;
+  try {
+    const info = db.prepare("UPDATE sos_alerts SET status = 'ACKNOWLEDGED' WHERE id = ? AND status NOT IN ('RESOLVED', 'CANCELLED')").run(id);
+    if (!info.changes) {
+      return res.status(404).json({ error: 'Active SOS alert not found' });
+    }
+    try { db.prepare('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?').run(id); } catch {}
+    return res.json({ success: true, status: 'ACKNOWLEDGED', message: `SOS ${id} marked as ACKNOWLEDGED.` });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 // POST /api/sos/:id/resolve - Mark SOS alert as resolved
 router.post('/:id/resolve', (req, res) => {
   const { id } = req.params;
   try {
     const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ?");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
+    try { db.prepare('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?').run(id); } catch {}
     return res.json({ success: true, message: `SOS ${id} marked as RESOLVED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

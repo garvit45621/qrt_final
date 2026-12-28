@@ -422,6 +422,17 @@ export async function apiFetchActiveSOSAlerts() {
   return null;
 }
 
+// Acknowledge / Accept SOS Alert
+export async function apiAcknowledgeSOS(id: string) {
+  try {
+    const res = await fetch(`${BASE_URL}/api/sos/${id}/acknowledge`, { method: 'POST' });
+    if (res.ok) return await res.json();
+  } catch (err) {
+    console.warn('[API Client] Server offline acknowledging SOS');
+  }
+  return { success: false };
+}
+
 // Resolve SOS Alert
 export async function apiResolveSOS(id: string) {
   try {
