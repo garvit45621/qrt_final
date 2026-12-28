@@ -6,8 +6,6 @@ const QRTResponderDashboard = lazy(() => import('./components/modules/QRTRespond
 const QRTAgnesRescuePlan = lazy(() => import('./components/modules/QRTAgnesRescuePlan').then(module => ({ default: module.QRTAgnesRescuePlan })));
 const AdminHeatmapSection = lazy(() => import('./components/modules/AdminHeatmapSection').then(module => ({ default: module.AdminHeatmapSection })));
 const AdminFeedbackSection = lazy(() => import('./components/modules/AdminFeedbackSection').then(module => ({ default: module.AdminFeedbackSection })));
-import {ListOrdered} from 'lucide-react';
-const TrackProgress = lazy(()=>import('./components/modules/TrackProgress'));
 const SystemAdminHome = lazy(() => import('./components/modules/SystemAdminHome').then(module => ({ default: module.SystemAdminHome })));
 import { WorkspaceErrorBoundary } from './components/motion/WorkspaceErrorBoundary';
 import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, ClipboardCheck, FileText, Flame, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, MessageSquareHeart, Radio, Route, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
@@ -35,14 +33,13 @@ const AgnesPhysicalRescuePlanner = lazy(() => import('./components/modules/Agnes
 const AgnesQrtPlanner = lazy(() => import('./components/modules/AgnesQrtPlanner').then(module => ({ default: module.AgnesQrtPlanner })));
 const QrtResponseCenter = lazy(() => import('./components/modules/QrtResponseCenter').then(module => ({ default: module.QrtResponseCenter })));
 
-export type NavTab = 'progress' | 'hub' | 'adminhome' | 'heatmap' | 'feedback' | 'qrt' | 'qrtplan' | 'report' | 'safewalk' | 'agnes' | 'response' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
+export type NavTab = 'hub' | 'adminhome' | 'heatmap' | 'feedback' | 'qrt' | 'qrtplan' | 'report' | 'safewalk' | 'agnes' | 'response' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
 type StaffRole = Exclude<UserRole, 'posh'>;
 type StaffUser = { role: StaffRole; name: string; id: string; isDemo?: boolean };
 type NavItem = { id: NavTab; label: string; icon: typeof Activity; description: string };
 
 const items: Partial<Record<NavTab, NavItem>> = {
   adminhome: { id: 'adminhome', label: 'Home', icon: LayoutDashboard, description: 'Student incident reports and campus operations.' },
-  progress: { id:'progress', label:'Track Progress',icon:ListOrdered, description:'Follow campus SOS alerts from first signal to resolution.' },
   heatmap: { id: 'heatmap', label: 'Safety heatmaps', icon: Flame, description: 'View where most SOS alerts are triggered and where dark spots are concentrated.' },
   feedback: { id: 'feedback', label: 'User feedback', icon: MessageSquareHeart, description: 'Review post-SOS ratings and feedback submitted from the mobile app.' },
   qrt: { id: 'qrt', label: 'My assignments', icon: Radio, description: 'Emergency assignments for your responder account.' },
@@ -63,7 +60,7 @@ const roleTabs: Record<StaffRole, NavTab[]> = {
   qrt: ['qrt', 'qrtplan', 'agnes', 'response'],
   officer: ['dispatch', 'community'],
   admin: ['admin', 'community', 'darkspot', 'analytics'],
-  superadmin: ['adminhome','progress','heatmap','feedback','analytics'],
+  superadmin: ['adminhome', 'heatmap', 'feedback', 'analytics'],
 };
 const roleLabels: Record<StaffRole, string> = { student: 'Student', officer: 'Security Officer', qrt: 'QRT Responder', admin: 'Admin', superadmin: 'Admin' };
 
@@ -161,7 +158,6 @@ function Workspace() {
             {tab === 'heatmap' && <AdminHeatmapSection/>}
             {tab === 'feedback' && <AdminFeedbackSection/>}
             {tab === 'adminhome' && <SystemAdminHome/>}
-            {tab === 'progress' && user.role==='superadmin' && <TrackProgress/>}
             {tab === 'report' && <IncidentReportWizard onComplete={() => setTab('dispatch')}/>}
             {tab === 'safewalk' && (user.role === 'officer' && !user.isDemo ? <section className="safety-panel"><h2>SafeWalk</h2><WalkingRoutes/></section> : <AgnesSafeWalkCard onTriggerSOS={() => setSosOpen(true)}/>)}
             {tab === 'dispatch' && <SecurityDispatchDashboard demoMode={Boolean(user.isDemo)}/>}

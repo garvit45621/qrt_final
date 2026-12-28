@@ -9,14 +9,12 @@ export function RescueMap({
   origin,
   route,
   plan,
-  observerMode = false,
 }: {
   location: GPSLocation;
   live: boolean;
   origin?: Fix;
   route?: RescueRoute;
-  plan?: Pick<RescuePlan,'hazards'|'id'|'safeZones'> | null;
-  observerMode?: boolean;
+  plan?: RescuePlan | null;
 }) {
   const div = useRef<HTMLDivElement>(null),
     map = useRef<L.Map | null>(null),
@@ -110,7 +108,7 @@ export function RescueMap({
         color: "#165cb7",
         fillOpacity: 1,
       })
-        .bindTooltip(observerMode ? 'Route origin' : 'Your GPS position')
+        .bindTooltip("Your GPS position")
         .addTo(layer);
     if (route) {
       const line = L.polyline(
@@ -144,7 +142,7 @@ export function RescueMap({
     return () => {
       layer.remove();
     };
-  }, [route, origin, plan?.id, observerMode]);
+  }, [route, origin, plan?.id]);
   return (
     <div className="qr-map-wrap">
       <div
@@ -161,7 +159,7 @@ export function RescueMap({
       )}
       <div className="qr-map-legend">
         <span>SOS person · red</span>
-        {origin && <span>{observerMode ? 'Route origin' : 'Your position'} · blue</span>}
+        <span>Your position · blue</span>
         <span>Mapped hazard · amber</span>
       </div>
       <div className="qr-map-actions">
@@ -176,13 +174,13 @@ export function RescueMap({
         >
           Recenter on person
         </button>
-        {!observerMode && <a
+        <a
           href={`https://www.google.com/maps/dir/?api=1&destination=${location.latitude},${location.longitude}`}
           target="_blank"
           rel="noreferrer"
         >
           Open external navigation ↗
-        </a>}
+        </a>
       </div>
     </div>
   );

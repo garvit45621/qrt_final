@@ -465,7 +465,7 @@ export function QRTResponderDashboard({ onOpenRescuePlan }: { onOpenRescuePlan?:
           </div>
           <h4>Quick rescue steps</h4>
           <ol className="qrt-route">
-            {assignment.route?.waypoints?.map((point: any) => (
+            {assignment.route.waypoints?.map((point: any) => (
               <li key={point.step}><strong>{point.name}</strong><p>{point.action}</p></li>
             ))}
           </ol>

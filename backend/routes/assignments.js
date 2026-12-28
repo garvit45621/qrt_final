@@ -46,7 +46,7 @@ router.put('/position', allowRoles('qrt'), (req, res) => {
   res.json({ success: true });
 });
 
-const formatAssignment = async (row, sos) => {
+const formatAssignment = (row, sos) => {
   const closed =
     ['rejected', 'resolved'].includes(row.status) || ['RESOLVED', 'CANCELLED'].includes(sos?.status);
   const sosStatus = sos?.status || (row.status === 'resolved' ? 'RESOLVED' : null);
@@ -128,14 +128,14 @@ router.get('/', async (req, res) => {
            ORDER BY a.updated_at DESC, a.created_at DESC`,
           [isDemo, staffCampus],
         );
-  const assignments = await Promise.all(rows.map((r) =>
+  const assignments = rows.map((r) =>
     formatAssignment(
       r,
       r.sos_status_raw != null
         ? { status: r.sos_status_raw, assigned_unit: r.sos_assigned_unit, acoustic_triage: r.sos_acoustic_triage }
         : null,
     ),
-  ));
+  );
   res.json({ assignments });
 });
 
@@ -234,7 +234,6 @@ router.post('/:id/notes', allowRoles('qrt'), async (req, res) => {
   if (typeof req.body.note !== 'string' || !req.body.note.trim() || req.body.note.length > 1000)
     return res.status(400).json({ error: 'Add a response note up to 1000 characters.' });
   await dbRun('INSERT INTO safety_events (subject,actor,action,note) VALUES (?,?,?,?)', [row.emergency_id, req.staff.id, 'responder_note', req.body.note.trim()]);
-  void notifyTracking(row.emergency_id);
   res.status(201).json({ success: true });
 });
 

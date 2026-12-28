@@ -116,7 +116,6 @@ router.post('/:id/events', allowRoles('officer', 'qrt'), async (req, res) => {
     return res.status(400).json({ error: 'Provide a note up to 1000 characters.' });
   }
   await record(req.params.id, req.staff.id, action, note.trim());
-  void notifyTracking(req.params.id);
   res.json({ success: true });
 });
 
@@ -358,8 +357,6 @@ router.post('/trigger', async (req, res) => {
         : Promise.resolve(),
     ]);
 
-    await record(id,'Security queue','security_alert');
-    void notifyTracking(id);
     const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
     const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || linkedWaPhone || '';
     const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}${agnesContext ? `\n*Acoustic triage:* ${agnesContext}` : ''}${hasGps ? `\n*GPS Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}` : ''}\n*Status:* Awaiting security acknowledgement`;
@@ -424,7 +421,6 @@ router.post('/:id/acknowledge', async (req, res) => {
     if (!info.changes) return res.status(404).json({ error: 'Active SOS alert not found' });
     try { await dbRun('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?', [id]); } catch {}
     await record(id, req.staff.id, 'acknowledged');
-    void notifyTracking(id);
     return res.json({ success: true, status: 'ACKNOWLEDGED', message: `SOS ${id} marked as ACKNOWLEDGED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

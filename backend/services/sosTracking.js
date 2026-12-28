@@ -1,4 +1,3 @@
-import {canObserve} from '../routes/progress.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { staffSessions } from '../security/staffAccess.js';
 import db from '../db.js';
@@ -76,12 +75,6 @@ export async function notifyTracking(sosId) {
     if (!user) {
       client.socket.close();
       subscribers.delete(client);
-      continue;
-    }
-    if(user.role==='superadmin'){
-      if(await canObserve(user.id,sosId) && client.socket.readyState===WebSocket.OPEN){
-        client.socket.send(JSON.stringify({type:'tracking_changed',sosId}));
-      }
       continue;
     }
     const assigned =
