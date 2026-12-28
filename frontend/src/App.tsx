@@ -104,7 +104,7 @@ function Workspace() {
   };
   const accountPath = window.location.pathname.replace(/\/$/, '');
   if (!user && ['/login', '/workspace', '/signup', '/forgot-password'].includes(accountPath)) return <AccountPages key={accountPath} mode={accountPath === '/signup' ? 'signup' : accountPath === '/forgot-password' ? 'recovery' : 'login'} onLogin={login}/>;
-  if (!user) return <><PortalGateway currentLang={lang} onLangChange={setLang}/>{import.meta.env.DEV && <PalettePreview/>}</>;
+  if (!user) return <PortalGateway currentLang={lang} onLangChange={setLang}/>;
 
   const nav = roleTabs[user.role].map(id => items[id]!);
   const current = items[tab] || nav[0];
@@ -159,46 +159,6 @@ function Workspace() {
       <WhatsAppContactModal isOpen={settings} onClose={() => setSettings(false)} initialName={user.name} initialId={user.id} onSaved={() => setSettings(false)}/>
     </div>
   );
-}
-
-type Palette = 'umano-orange' | 'campus-teal' | 'response-blue' | 'forest-safety' | 'aurora-mint' | 'midnight-cobalt' | 'obsidian-violet' | 'citrus-pop' | 'sky-bloom' | 'peach-sorbet' | 'lilac-fizz';
-const palettes: { id: Palette; label: string; swatch: string }[] = [
-  { id: 'umano-orange', label: 'UMANO orange', swatch: '#FF692E' },
-  { id: 'campus-teal', label: 'Campus teal', swatch: '#164F5B' },
-  { id: 'response-blue', label: 'Response blue', swatch: '#173A68' },
-  { id: 'forest-safety', label: 'Forest safety', swatch: '#1E584D' },
-  { id: 'aurora-mint', label: 'Aurora Mint', swatch: '#36E5BA' },
-  { id: 'midnight-cobalt', label: 'Midnight Cobalt', swatch: '#4169FF' },
-  { id: 'obsidian-violet', label: 'Obsidian Violet', swatch: '#7655E8' },
-  { id: 'citrus-pop', label: 'Citrus Pop', swatch: '#F5B700' },
-  { id: 'sky-bloom', label: 'Sky Bloom', swatch: '#39A9F5' },
-  { id: 'peach-sorbet', label: 'Peach Sorbet', swatch: '#FF875E' },
-  { id: 'lilac-fizz', label: 'Lilac Fizz', swatch: '#A58AF7' },
-];
-
-function PalettePreview() {
-  const [expanded, setExpanded] = useState(false);
-  const [palette, setPalette] = useState<Palette>(() => {
-    try {
-      const saved = window.localStorage.getItem('suraksha-palette-umano');
-      return palettes.some(option => option.id === saved) ? saved as Palette : 'umano-orange';
-    } catch { return 'umano-orange'; }
-  });
-  useEffect(() => {
-    document.documentElement.dataset.palette = palette;
-    try { window.localStorage.setItem('suraksha-palette-umano', palette); } catch { /* local preview still works */ }
-  }, [palette]);
-  return <div className="palette-preview" aria-label="Local color palette preview">
-    <button className="palette-preview-toggle" type="button" aria-expanded={expanded} aria-controls="palette-options" onClick={() => setExpanded(value => !value)}>
-      <span className="palette-swatch" style={{ background: palettes.find(option => option.id === palette)?.swatch }}/>
-      Color palette <ChevronDown size={16} style={{ transform: expanded ? 'rotate(180deg)' : undefined }}/>
-    </button>
-    <div id="palette-options" className="palette-preview-options" hidden={!expanded}>
-      {palettes.map(option => <button key={option.id} type="button" className={palette === option.id ? 'selected' : ''} aria-pressed={palette === option.id} onClick={() => setPalette(option.id)}>
-        <span className="palette-swatch" style={{ background: option.swatch }}/>{option.label}
-      </button>)}
-    </div>
-  </div>;
 }
 
 export default function App() {
