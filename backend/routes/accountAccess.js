@@ -1,6 +1,6 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
-import db from '../db.js';
+import { dbGet, dbRun } from '../db/adapter.js';
 import { hashPassword, staffSessions, STAFF_ROLES } from '../security/staffAccess.js';
 import { mobileVerification } from '../services/mobileVerification.js';
 
@@ -21,7 +21,7 @@ export function createAccountAccessRouter({ verification = mobileVerification, n
   };
   const prune = () => { for (const [key, value] of challenges) if (value.until <= now()) challenges.delete(key); };
 
-  router.post('/signup', (req, res) => {
+  router.post('/signup', async (req, res) => {
     if (limited(`signup:${req.ip}`, 10)) return res.status(429).json({ error: 'Too many signup attempts. Try again in 15 minutes.' });
     const id = clean(req.body.id) || `USER-${randomUUID()}`, name = clean(req.body.name), college = clean(req.body.collegeName) || process.env.SURAKSHA_DEFAULT_COLLEGE || 'BMS Institute Of Technology And Management';
     const mobile = normalizeMobile(req.body.mobile), email = clean(req.body.email).toLowerCase();
@@ -30,10 +30,18 @@ export function createAccountAccessRouter({ verification = mobileVerification, n
     if (!/^[\w-]{3,80}$/.test(id) || !name || name.length > 120 || !college || college.length > 200 || (mobile && !validMobile(mobile)) || email.length > 254 || (!email && !clean(req.body.id)) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || !validPassword(password)) {
       return res.status(400).json({ error: 'Enter a valid name, ID, email, college, mobile with country code, and a password of 12–512 characters.' });
     }
-    if (db.prepare('SELECT id FROM users WHERE id = ? OR mobile = ? OR email = ?').get(id, mobile, email)) return res.status(409).json({ error: 'An account with these details already exists. Sign in or contact your administrator.' });
-    // Store the requested role, with no dashboard access until administrator approval.
-    db.prepare('INSERT INTO users (id, name, role, passkey, college_name, mobile, email, disabled, registration_pending) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, name, role, hashPassword(password), college, mobile || null, email || null, role === 'student' ? 0 : 1, role === 'student' ? 0 : 1);
-    return res.status(201).json({ success: true, message: role === 'student' ? 'Account created. You can sign in now.' : 'Account created. Your requested role requires System Admin approval before you can sign in.' });
+    try {
+      const existing = await dbGet('SELECT id FROM users WHERE id = ? OR mobile = ? OR email = ?', [id, mobile || null, email || null]);
+      if (existing) return res.status(409).json({ error: 'An account with these details already exists. Sign in or contact your administrator.' });
+      // Store the requested role, with no dashboard access until administrator approval.
+      await dbRun(
+        'INSERT INTO users (id, name, role, passkey, college_name, mobile, email, disabled, registration_pending) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, name, role, hashPassword(password), college, mobile || null, email || null, role === 'student' ? 0 : 1, role === 'student' ? 0 : 1],
+      );
+      return res.status(201).json({ success: true, message: role === 'student' ? 'Account created. You can sign in now.' : 'Account created. Your requested role requires System Admin approval before you can sign in.' });
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
   });
 
   router.post('/password/request', async (req, res) => {
@@ -43,7 +51,7 @@ export function createAccountAccessRouter({ verification = mobileVerification, n
     if (limited(`send-ip:${req.ip}`, 10) || limited(`send-phone:${mobile}`, 3)) return res.status(429).json({ error: 'Too many code requests. Try again in 15 minutes.' });
     if (!verification.configured()) return res.status(503).json({ error: 'SMS recovery is not configured yet. Please contact your campus administrator.' });
     const requestId = randomUUID();
-    const user = db.prepare('SELECT id, mobile, role FROM users WHERE mobile = ? AND disabled = 0 AND registration_pending = 0').get(mobile);
+    const user = await dbGet('SELECT id, mobile, role FROM users WHERE mobile = ? AND disabled = 0 AND registration_pending = 0', [mobile]);
     if (user && STAFF_ROLES.includes(user.role)) {
       for (const [key, value] of challenges) if (value.id === user.id) challenges.delete(key);
       try {
@@ -73,7 +81,7 @@ export function createAccountAccessRouter({ verification = mobileVerification, n
         return invalid();
       }
       challenges.delete(requestId);
-      const changed = db.prepare('UPDATE users SET passkey = ? WHERE id = ? AND mobile = ? AND disabled = 0 AND registration_pending = 0').run(hashPassword(password), challenge.id, challenge.mobile);
+      const changed = await dbRun('UPDATE users SET passkey = ? WHERE id = ? AND mobile = ? AND disabled = 0 AND registration_pending = 0', [hashPassword(password), challenge.id, challenge.mobile]);
       if (!changed.changes) return invalid();
       staffSessions.revokeUser(challenge.id);
       return res.json({ success: true, message: 'Password reset. Sign in with your ID and new password.' });

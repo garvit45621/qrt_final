@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import db from '../db.js';
+import { dbAll, dbGet } from '../db/adapter.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import {
   generateAgnesRescuePlan,
@@ -27,9 +27,9 @@ const router = express.Router();
 router.use('/posh-triage', (req, res) => res.status(410).json({ error: 'This module has been removed' }));
 
 // Helper to fetch live darkspots from DB if none provided
-function getLiveDarkSpots() {
+async function getLiveDarkSpots() {
   try {
-    return db.prepare('SELECT title,location,severity,status FROM dark_spots WHERE campus IS NULL AND demo_only=0').all();
+    return await dbAll('SELECT title,location,severity,status FROM dark_spots WHERE campus IS NULL AND demo_only=0');
   } catch (e) {
     return [];
   }
@@ -63,12 +63,19 @@ router.get('/status', (req, res) => {
 // POST /api/agnes/rescue-plan - Synthesize Agnes AI Tactical Rescue Plan
 router.post('/rescue-plan', authenticateStaff, allowRoles('officer'), async (req, res) => {
   try {
-    const incident = db.prepare("SELECT id, user_id, location_name, latitude, longitude, status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')").get(req.body.sosId);
-    if (!incident || !sameCampus(incident.user_id, req.staff.id)) return res.status(404).json({error:'Active SOS unavailable'});
-    const responders = db.prepare("SELECT id,name FROM users WHERE role='qrt' AND disabled=0 AND registration_pending=0").all()
-      .filter(user => sameCampus(user.id, req.staff.id));
-    const available = responders.filter(user => !db.prepare("SELECT 1 FROM qrt_assignments WHERE responder_id=? AND status NOT IN ('resolved','rejected')").get(user.id));
-    const hazards = db.prepare("SELECT title,location FROM dark_spots WHERE status!='Resolved' AND (campus IS NULL OR campus=(SELECT lower(trim(college_name)) FROM users WHERE id=?))").all(req.staff.id);
+    const incident = await dbGet("SELECT id, user_id, location_name, latitude, longitude, status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')", [req.body.sosId]);
+    if (!incident || !(await sameCampus(incident.user_id, req.staff.id))) return res.status(404).json({error:'Active SOS unavailable'});
+    const allResponders = await dbAll("SELECT id,name FROM users WHERE role='qrt' AND disabled=0 AND registration_pending=0");
+    const responders = [];
+    for (const user of allResponders) {
+      if (await sameCampus(user.id, req.staff.id)) responders.push(user);
+    }
+    const available = [];
+    for (const user of responders) {
+      const busy = await dbGet("SELECT 1 FROM qrt_assignments WHERE responder_id=? AND status NOT IN ('resolved','rejected')", [user.id]);
+      if (!busy) available.push(user);
+    }
+    const hazards = await dbAll("SELECT title,location FROM dark_spots WHERE status!='Resolved' AND (campus IS NULL OR campus=(SELECT lower(trim(college_name)) FROM users WHERE id=?))", [req.staff.id]);
     return res.json({success:true,plan:{availableResponders:available,nearbyReports:hazards.filter(h => h.location.toLowerCase()===incident.location_name.toLowerCase()),guidance:'Review the live GPS fix and responder availability. Confirm assignment in Security operations.'}});
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
@@ -87,7 +94,7 @@ router.post('/compare-baseline', authenticateStaff, allowRoles('officer'), async
       severity: 'critical',
     };
 
-    const effectiveDarkSpots = (darkSpots && darkSpots.length > 0) ? darkSpots : getLiveDarkSpots();
+    const effectiveDarkSpots = (darkSpots && darkSpots.length > 0) ? darkSpots : await getLiveDarkSpots();
     const effectiveUnits = (qrtUnits && qrtUnits.length > 0) ? qrtUnits : DEFAULT_QRT_UNITS;
 
     const comparison = await compareAgnesWithBaseline(targetIncident, effectiveDarkSpots, effectiveUnits);
@@ -158,10 +165,12 @@ router.post('/acoustic-triage', async (req, res) => {
     });
 
     if (triageResult.auto_escalated && sos_id) {
-      return authenticateStaff(req,res,()=>{
-        if(!db.prepare('SELECT 1 FROM sos_tracking WHERE active=1 AND sos_id=? AND user_id=?').get(sos_id,req.staff.id))return res.status(404).json({error:'Active SOS unavailable'});
-        record(sos_id,req.staff.id,'critical','Acoustic alert for officer review');
-        return res.json({success:true,triage:triageResult});
+      return authenticateStaff(req, res, async () => {
+        if (!(await dbGet('SELECT 1 FROM sos_tracking WHERE active=1 AND sos_id=? AND user_id=?', [sos_id, req.staff.id]))) {
+          return res.status(404).json({ error: 'Active SOS unavailable' });
+        }
+        await record(sos_id, req.staff.id, 'critical', 'Acoustic alert for officer review');
+        return res.json({ success: true, triage: triageResult });
       });
     }
 
@@ -175,7 +184,7 @@ router.post('/acoustic-triage', async (req, res) => {
 router.post('/safewalk-plan', async (req, res) => {
   try {
     const { origin, destination } = req.body;
-    const plan = await generateSafeWalkEscortPlan(origin, destination, getLiveDarkSpots());
+    const plan = await generateSafeWalkEscortPlan(origin, destination, await getLiveDarkSpots());
     return res.json({ success: true, plan });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
@@ -186,7 +195,7 @@ router.post('/safewalk-plan', async (req, res) => {
 router.post('/copilot', async (req, res) => {
   try {
     const { question, userRole } = req.body;
-    const reply = await askAgnesSafetyCopilot({ question, userRole, darkSpots: getLiveDarkSpots() });
+    const reply = await askAgnesSafetyCopilot({ question, userRole, darkSpots: await getLiveDarkSpots() });
     return res.json({ success: true, reply });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });

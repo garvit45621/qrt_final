@@ -18,13 +18,13 @@ router.get('/status', (req, res) => {
 });
 
 // GET /api/whatsapp/subscribers - List users auto-linked via QR scan
-router.get('/subscribers', (req, res) => {
+router.get('/subscribers', async (req, res) => {
   const status = getWhatsAppGatewayStatus();
   return res.json({
     success: true,
     senderPhone: status.senderPhone,
     latestOptIn: status.latestOptIn,
-    subscribers: getWhatsAppSubscribers(),
+    subscribers: await getWhatsAppSubscribers(),
   });
 });
 

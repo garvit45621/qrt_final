@@ -449,11 +449,13 @@ export async function apiAcknowledgeSOS(id: string) {
 export async function apiResolveSOS(id: string) {
   try {
     const res = await fetch(`${BASE_URL}/api/sos/${id}/resolve`, { method: 'POST' });
-    if (res.ok) return await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) return data;
+    return { success: false, error: data?.error || `Failed to resolve SOS (${res.status})` };
   } catch (err) {
     console.warn('[API Client] Server offline resolving SOS');
   }
-  return { success: false };
+  return { success: false, error: 'Server offline resolving SOS' };
 }
 
 // Clear All Past SOS Alerts (Test/Purge Action)

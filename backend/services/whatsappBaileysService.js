@@ -6,7 +6,7 @@ import makeWASocket, {
   Browsers,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import db from '../db.js';
+import { dbAll, dbGet, dbRun } from '../db/adapter.js';
 
 const logger = pino({ level: 'silent' });
 
@@ -20,26 +20,29 @@ let qrWaiters = [];
 let latestOptIn = null;
 
 // SQLite-backed Auth State for Baileys (replaces ephemeral multi-file auth state)
-function useSQLiteAuthState() {
-  const writeData = (id, data) => {
+async function useSQLiteAuthState() {
+  const writeData = async (id, data) => {
     const serialized = JSON.stringify(data, BufferJSON.replacer);
-    db.prepare('INSERT OR REPLACE INTO wa_auth_store (id, data) VALUES (?, ?)').run(id, serialized);
+    await dbRun(
+      'INSERT INTO wa_auth_store (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data',
+      [id, serialized],
+    );
   };
 
-  const readData = (id) => {
-    const row = db.prepare('SELECT data FROM wa_auth_store WHERE id = ?').get(id);
+  const readData = async (id) => {
+    const row = await dbGet('SELECT data FROM wa_auth_store WHERE id = ?', [id]);
     if (!row) return null;
     return JSON.parse(row.data, BufferJSON.reviver);
   };
 
-  const removeData = (id) => {
-    db.prepare('DELETE FROM wa_auth_store WHERE id = ?').run(id);
+  const removeData = async (id) => {
+    await dbRun('DELETE FROM wa_auth_store WHERE id = ?', [id]);
   };
 
-  let creds = readData('creds');
+  let creds = await readData('creds');
   if (!creds) {
     creds = initAuthCreds();
-    writeData('creds', creds);
+    await writeData('creds', creds);
   }
 
   return {
@@ -49,7 +52,7 @@ function useSQLiteAuthState() {
         get: async (type, ids) => {
           const result = {};
           for (const id of ids) {
-            const val = readData(`${type}-${id}`);
+            const val = await readData(`${type}-${id}`);
             if (val) result[id] = val;
           }
           return result;
@@ -59,8 +62,8 @@ function useSQLiteAuthState() {
             for (const id of Object.keys(data[category] || {})) {
               const value = data[category][id];
               const keyId = `${category}-${id}`;
-              if (value) writeData(keyId, value);
-              else removeData(keyId);
+              if (value) await writeData(keyId, value);
+              else await removeData(keyId);
             }
           }
         },
@@ -92,7 +95,7 @@ async function createSocket({ usePairing = false, pairingPhone = '' } = {}) {
     activeSock = null;
   }
 
-  const { state, saveCreds } = useSQLiteAuthState();
+  const { state, saveCreds } = await useSQLiteAuthState();
   let version;
   try {
     const verRes = await fetchLatestBaileysVersion();
@@ -145,7 +148,7 @@ async function createSocket({ usePairing = false, pairingPhone = '' } = {}) {
         linkedSenderPhone = null;
         currentPairingCode = null;
         currentQr = null;
-        db.prepare('DELETE FROM wa_auth_store').run();
+        void dbRun('DELETE FROM wa_auth_store');
       } else if (statusCode === DisconnectReason.restartRequired || (shouldReconnect && state.creds?.registered)) {
         connectionStatus = 'connecting';
         currentQr = null;
@@ -186,9 +189,10 @@ async function createSocket({ usePairing = false, pairingPhone = '' } = {}) {
         const studentName = match ? match[1].trim() : msg.pushName || 'Student';
         const studentId = match ? match[2].trim() : `STU-${senderDigits.slice(-4)}`;
 
-        db.prepare(
-          'INSERT OR REPLACE INTO wa_subscribers (phone, student_name, student_id, connected_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)'
-        ).run(senderDigits, studentName, studentId);
+        await dbRun(
+          'INSERT INTO wa_subscribers (phone, student_name, student_id, connected_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (phone) DO UPDATE SET student_name = excluded.student_name, student_id = excluded.student_id, connected_at = CURRENT_TIMESTAMP',
+          [senderDigits, studentName, studentId],
+        );
 
         latestOptIn = {
           phone: senderDigits,
@@ -225,9 +229,9 @@ async function createSocket({ usePairing = false, pairingPhone = '' } = {}) {
   return null;
 }
 
-export function initBaileysIfLinked() {
+export async function initBaileysIfLinked() {
   try {
-    const row = db.prepare("SELECT data FROM wa_auth_store WHERE id = 'creds'").get();
+    const row = await dbGet("SELECT data FROM wa_auth_store WHERE id = 'creds'");
     if (row) {
       const creds = JSON.parse(row.data, BufferJSON.reviver);
       if (creds && creds.registered) {
@@ -249,7 +253,7 @@ export async function requestPhonePairingCode(phone) {
   }
 
   // Start clean pairing session
-  db.prepare('DELETE FROM wa_auth_store').run();
+  await dbRun('DELETE FROM wa_auth_store');
   try {
     const code = await createSocket({ usePairing: true, pairingPhone: cleanPhone });
     return {
@@ -266,7 +270,7 @@ export async function requestPhonePairingCode(phone) {
 }
 
 export async function requestQrLinkSession() {
-  db.prepare('DELETE FROM wa_auth_store').run();
+  await dbRun('DELETE FROM wa_auth_store');
   currentQr = null;
   currentPairingCode = null;
   linkedSenderPhone = null;
@@ -312,9 +316,9 @@ export function getWhatsAppGatewayStatus() {
   };
 }
 
-export function getWhatsAppSubscribers() {
+export async function getWhatsAppSubscribers() {
   try {
-    return db.prepare('SELECT * FROM wa_subscribers ORDER BY connected_at DESC LIMIT 50').all();
+    return await dbAll('SELECT * FROM wa_subscribers ORDER BY connected_at DESC LIMIT 50');
   } catch (e) {
     return [];
   }
@@ -370,6 +374,6 @@ export async function logoutWhatsAppGateway() {
   connectionStatus = 'disconnected';
   currentPairingCode = null;
   linkedSenderPhone = null;
-  db.prepare('DELETE FROM wa_auth_store').run();
+  await dbRun('DELETE FROM wa_auth_store');
   return { success: true };
 }

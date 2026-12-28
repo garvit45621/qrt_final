@@ -1,21 +1,20 @@
 import { campus, record } from '../services/sosTracking.js';
 import { randomUUID } from 'node:crypto';
-import { staffSessions } from '../security/staffAccess.js';
+import { staffSessions, authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import express from 'express';
-import db from '../db.js';
-import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
+import { dbAll, dbGet, dbRun } from '../db/adapter.js';
 import { demoMode } from '../security/demoData.js';
 
 const router = express.Router();
 
-// GET /api/incidents - List all incidents
-router.get('/', authenticateStaff, allowRoles('officer', 'admin'), (req, res) => {
+router.get('/', authenticateStaff, allowRoles('officer', 'admin'), async (req, res) => {
   try {
-    const rawIncidents = db
-      .prepare(
-        'SELECT * FROM incidents WHERE demo_only = ? AND (campus IS NULL OR campus=?) ORDER BY created_at DESC',
-      )
-      .all(+demoMode(req), campus(req.staff.id));
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const rawIncidents = await dbAll(
+      'SELECT * FROM incidents WHERE demo_only = ? AND (campus IS NULL OR campus=?) ORDER BY created_at DESC',
+      [isDemo, staffCampus],
+    );
     const visible = rawIncidents.filter((inc) => {
       const confidential = /posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`);
       if (confidential) return false;
@@ -32,40 +31,43 @@ router.get('/', authenticateStaff, allowRoles('officer', 'admin'), (req, res) =>
   }
 });
 
-router.get('/mine', authenticateStaff, (req, res) => {
-  const reports = db
-    .prepare('SELECT id,category,status,created_at FROM incidents WHERE reporter=? ORDER BY created_at DESC')
-    .all(req.staff.id);
-  for (const report of reports)
-    report.events = db
-      .prepare('SELECT action,at FROM safety_events WHERE subject=? ORDER BY id')
-      .all(report.id);
+router.get('/mine', authenticateStaff, async (req, res) => {
+  const reports = await dbAll(
+    'SELECT id,category,status,created_at FROM incidents WHERE reporter=? ORDER BY created_at DESC',
+    [req.staff.id],
+  );
+  for (const report of reports) {
+    report.events = await dbAll('SELECT action,at FROM safety_events WHERE subject=? ORDER BY id', [report.id]);
+  }
   res.json({ reports });
 });
-router.patch('/:id/status', authenticateStaff, allowRoles('officer'), (req, res) => {
+
+router.patch('/:id/status', authenticateStaff, allowRoles('officer'), async (req, res) => {
   const { status } = req.body;
   if (!['Under Review', 'In Investigation', 'Escalated', 'Resolved'].includes(status))
     return res.status(400).json({ error: 'Invalid status' });
-  const row = db
-    .prepare('SELECT * FROM incidents WHERE id=? AND demo_only=? AND (campus IS NULL OR campus=?)')
-    .get(req.params.id, +demoMode(req), campus(req.staff.id));
+  const isDemo = (await demoMode(req)) ? 1 : 0;
+  const staffCampus = await campus(req.staff.id);
+  const row = await dbGet(
+    'SELECT * FROM incidents WHERE id=? AND demo_only=? AND (campus IS NULL OR campus=?)',
+    [req.params.id, isDemo, staffCampus],
+  );
   if (!row || /posh|icc|harass|stalking|sexual/i.test(row.category + ' ' + row.committee))
     return res.status(404).json({ error: 'Report unavailable' });
-  if (
-    row.status === 'Resolved' ||
-    db
-      .prepare("SELECT 1 FROM qrt_assignments WHERE emergency_id=? AND status NOT IN ('resolved','rejected')")
-      .get(row.id)
-  )
+  const activeAssignment = await dbGet(
+    "SELECT 1 FROM qrt_assignments WHERE emergency_id=? AND status NOT IN ('resolved','rejected')",
+    [row.id],
+  );
+  if (row.status === 'Resolved' || activeAssignment)
     return res
       .status(409)
       .json({ error: 'Closed or assigned. Use the responder workflow for assigned reports.' });
-  db.prepare('UPDATE incidents SET status=? WHERE id=?').run(status, row.id);
-  record(row.id, req.staff.id, status);
+  await dbRun('UPDATE incidents SET status=? WHERE id=?', [status, row.id]);
+  await record(row.id, req.staff.id, status);
   res.json({ success: true });
 });
-// POST /api/incidents - File a new incident report
-router.post('/', (req, res) => {
+
+router.post('/', async (req, res) => {
   const { category, location, description, anonymous } = req.body;
   if (
     typeof category !== 'string' ||
@@ -102,27 +104,30 @@ router.post('/', (req, res) => {
   ];
 
   try {
-    const stmt = db.prepare(`
-      INSERT INTO incidents (id, category, location, description, date_reported, status, status_step, sla_remaining, assigned_officer, committee, timeline, demo_only, reporter, severity, campus)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffId = staffSessions.resolve(req.headers.authorization?.slice(7))?.id || null;
+    const staffCampus = staffId ? (await campus(staffId)) || null : null;
 
-    stmt.run(
-      id,
-      category || 'General Safety Issue',
-      location || 'Not provided',
-      description || 'User submitted report.',
-      date_reported,
-      status,
-      status_step,
-      sla_remaining,
-      assigned_officer,
-      committee,
-      JSON.stringify(timeline),
-      demoMode(req) ? 1 : 0,
-      anonymous ? null : staffSessions.resolve(req.headers.authorization?.slice(7))?.id || null,
-      ['Low', 'Medium', 'High', 'Critical'].includes(req.body.severity) ? req.body.severity : 'Unrated',
-      campus(staffSessions.resolve(req.headers.authorization?.slice(7))?.id || '') || null,
+    await dbRun(
+      `INSERT INTO incidents (id, category, location, description, date_reported, status, status_step, sla_remaining, assigned_officer, committee, timeline, demo_only, reporter, severity, campus)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        category || 'General Safety Issue',
+        location || 'Not provided',
+        description || 'User submitted report.',
+        date_reported,
+        status,
+        status_step,
+        sla_remaining,
+        assigned_officer,
+        committee,
+        JSON.stringify(timeline),
+        isDemo,
+        anonymous ? null : staffId,
+        ['Low', 'Medium', 'High', 'Critical'].includes(req.body.severity) ? req.body.severity : 'Unrated',
+        staffCampus,
+      ],
     );
 
     return res.status(201).json({

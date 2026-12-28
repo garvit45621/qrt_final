@@ -177,6 +177,48 @@ export async function initPostgresSchema() {
       relation TEXT NOT NULL DEFAULT 'Emergency Contact',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS sos_tracking (
+      sos_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      started_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS safety_events (
+      id SERIAL PRIMARY KEY,
+      subject TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS safety_policy (
+      college TEXT PRIMARY KEY,
+      retention INTEGER NOT NULL,
+      sms INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS safety_preferences (
+      user_id TEXT PRIMARY KEY,
+      contact TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS maintenance_tasks (
+      id TEXT PRIMARY KEY,
+      hazard_id TEXT NOT NULL,
+      assignee TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      notes TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS mobile_sos_sessions (
+      sos_id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL
+    );
   `);
 
   console.log('[DB] PostgreSQL schema verified.');

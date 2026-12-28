@@ -1,21 +1,25 @@
 import { campus } from '../services/sosTracking.js';
 import express from 'express';
-import db from '../db.js';
+import { dbAll, dbGet } from '../db/adapter.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 
 const router = express.Router();
 router.use(authenticateStaff, allowRoles('superadmin', 'officer', 'admin'));
 
-// Aggregate only records available to the caller. Never return case details.
-router.get('/charts', (req, res) => {
+const toIsoString = (v) => (v instanceof Date ? v.toISOString() : String(v || ''));
+
+router.get('/charts', async (req, res) => {
   try {
     const { from = '', to = '', category = '', area = '', severity = '' } = req.query;
-    const incidents = db
-      .prepare(
-        'SELECT id,category,committee,created_at,status,location,severity FROM incidents WHERE demo_only=? AND (campus IS NULL OR campus=?)',
-      )
-      .all(+demoMode(req), campus(req.staff.id))
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const rawIncidents = await dbAll(
+      'SELECT id,category,committee,created_at,status,location,severity FROM incidents WHERE demo_only=? AND (campus IS NULL OR campus=?)',
+      [isDemo, staffCampus],
+    );
+    const incidents = rawIncidents
+      .map((r) => ({ ...r, created_at: toIsoString(r.created_at) }))
       .filter(
         (r) =>
           (!from || r.created_at.slice(0, 10) >= from) &&
@@ -40,19 +44,20 @@ router.get('/charts', (req, res) => {
       );
     const trends = group((r) => r.created_at.slice(0, 10)).sort();
     const areas = group((r) => r.location).sort((a, b) => b[1] - a[1]);
-    const comparisons = db
-      .prepare(
-        `SELECT d.location,t.updated_at FROM maintenance_tasks t JOIN dark_spots d ON d.id=t.hazard_id WHERE t.status='resolved' AND d.demo_only=? AND (d.campus IS NULL OR d.campus=?)`,
-      )
-      .all(+demoMode(req), campus(req.staff.id))
+    const resolvedTasks = await dbAll(
+      `SELECT d.location,t.updated_at FROM maintenance_tasks t JOIN dark_spots d ON d.id=t.hazard_id WHERE t.status='resolved' AND d.demo_only=? AND (d.campus IS NULL OR d.campus=?)`,
+      [isDemo, staffCampus],
+    );
+    const comparisons = resolvedTasks
       .map((h) => {
-        const end = Date.parse(h.updated_at + 'Z');
+        const updatedAt = toIsoString(h.updated_at);
+        const end = Date.parse(updatedAt.endsWith('Z') ? updatedAt : updatedAt + 'Z');
         const days = incidents
           .filter((i) => i.location.toLowerCase() === h.location.toLowerCase())
-          .map((i) => (Date.parse(i.created_at + 'Z') - end) / 86400000);
+          .map((i) => (Date.parse(i.created_at.endsWith('Z') ? i.created_at : i.created_at + 'Z') - end) / 86400000);
         return {
           area: h.location,
-          at: h.updated_at,
+          at: updatedAt,
           before: days.filter((n) => n >= -30 && n < 0).length,
           after: days.filter((n) => n >= 0 && n < 30).length,
           complete: Date.now() - end >= 30 * 86400000,
@@ -72,19 +77,19 @@ router.get('/charts', (req, res) => {
     }
     const visibleIds = new Set(incidents.map((row) => row.id));
     if (req.staff.role !== 'admin' && !category && !severity && !area) {
-      const alerts = db
-        .prepare(
-          'SELECT s.id,s.created_at FROM sos_alerts s JOIN users u ON u.id=s.user_id WHERE s.demo_only=? AND lower(trim(u.college_name))=?',
-        )
-        .all(+demoMode(req), campus(req.staff.id));
-      for (const alert of alerts)
-        if ((!from || alert.created_at.slice(0, 10) >= from) && (!to || alert.created_at.slice(0, 10) <= to))
+      const alerts = await dbAll(
+        'SELECT s.id,s.created_at FROM sos_alerts s JOIN users u ON u.id=s.user_id WHERE s.demo_only=? AND lower(trim(u.college_name))=?',
+        [isDemo, staffCampus],
+      );
+      for (const alert of alerts) {
+        const created = toIsoString(alert.created_at);
+        if ((!from || created.slice(0, 10) >= from) && (!to || created.slice(0, 10) <= to))
           visibleIds.add(alert.id);
+      }
     }
-    const assignments = db
-      .prepare('SELECT emergency_id, history_json FROM qrt_assignments')
-      .all()
-      .filter((row) => visibleIds.has(row.emergency_id));
+    const assignments = (await dbAll('SELECT emergency_id, history_json FROM qrt_assignments')).filter((row) =>
+      visibleIds.has(row.emergency_id),
+    );
     const durations = [];
     let resolved = 0;
     for (const row of assignments) {
@@ -128,19 +133,21 @@ router.get('/charts', (req, res) => {
   }
 });
 
-// GET /api/analytics/summary - Get live campus safety summary metrics
-router.get('/summary', (req, res) => {
+router.get('/summary', async (req, res) => {
   try {
-    const scope = demoMode(req) ? 1 : 0;
-    const metric = db
-      .prepare('SELECT * FROM safety_metrics WHERE demo_only = ? ORDER BY updated_at DESC LIMIT 1')
-      .get(scope);
-    const activeSOSCount = db
-      .prepare("SELECT COUNT(*) as count FROM sos_alerts WHERE status = 'ACTIVE_DISPATCH' AND demo_only = ?")
-      .get(scope);
-    const activeIncidents = db
-      .prepare("SELECT COUNT(*) as count FROM incidents WHERE status != 'Resolved' AND demo_only = ?")
-      .get(scope);
+    const scope = (await demoMode(req)) ? 1 : 0;
+    const metric = await dbGet(
+      'SELECT * FROM safety_metrics WHERE demo_only = ? ORDER BY updated_at DESC LIMIT 1',
+      [scope],
+    );
+    const activeSOSCount = await dbGet(
+      "SELECT COUNT(*) as count FROM sos_alerts WHERE status = 'ACTIVE_DISPATCH' AND demo_only = ?",
+      [scope],
+    );
+    const activeIncidents = await dbGet(
+      "SELECT COUNT(*) as count FROM incidents WHERE status != 'Resolved' AND demo_only = ?",
+      [scope],
+    );
 
     return res.json({
       success: true,
@@ -148,8 +155,8 @@ router.get('/summary', (req, res) => {
         campus_safety_index: metric?.campus_index ?? null,
         active_qrt_units: metric?.active_qrt_units ?? null,
         posh_compliance: metric?.posh_compliance ?? null,
-        active_sos_alerts: activeSOSCount ? activeSOSCount.count : 0,
-        active_incidents: activeIncidents.count,
+        active_sos_alerts: Number(activeSOSCount?.count || 0),
+        active_incidents: Number(activeIncidents?.count || 0),
         avg_sla_minutes: metric?.avg_sla_minutes ?? null,
       },
     });

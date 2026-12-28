@@ -1,9 +1,11 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { staffSessions } from '../security/staffAccess.js';
 import db from '../db.js';
+import { dbGet, dbRun } from '../db/adapter.js';
+import { isPostgresConfigured } from '../db/postgres.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS sos_tracking (
-  sos_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1
+  sos_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, started_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS sos_locations (
   id INTEGER PRIMARY KEY AUTOINCREMENT, sos_id TEXT NOT NULL, user_id TEXT NOT NULL,
@@ -16,23 +18,45 @@ db.exec(`CREATE TABLE IF NOT EXISTS safety_events (
 );
 CREATE TABLE IF NOT EXISTS safety_preferences (user_id TEXT PRIMARY KEY, contact TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS safety_policy (college TEXT PRIMARY KEY, retention INTEGER, sms INTEGER DEFAULT 0);`);
-export function record(subject, actor, action, note = null) {
-  db.prepare(
-    `DELETE FROM safety_events WHERE id IN (SELECT e.id FROM safety_events e JOIN users u ON u.id=e.actor JOIN safety_policy p ON p.college=lower(trim(u.college_name)) WHERE p.retention IS NOT NULL AND e.at < datetime('now','-'||p.retention||' days'))`,
-  ).run();
-  db.prepare('INSERT INTO safety_events(subject,actor,action,note) VALUES (?,?,?,?)').run(
-    subject,
-    actor,
-    action,
-    note,
-  );
+
+export async function record(subject, actor, action, note = null) {
+  try {
+    if (isPostgresConfigured()) {
+      await dbRun(
+        `DELETE FROM safety_events WHERE id IN (
+          SELECT e.id FROM safety_events e
+          JOIN users u ON u.id = e.actor
+          JOIN safety_policy p ON p.college = lower(trim(u.college_name))
+          WHERE p.retention IS NOT NULL AND e.at < NOW() - (p.retention::text || ' days')::interval
+        )`,
+      );
+    } else {
+      await dbRun(
+        `DELETE FROM safety_events WHERE id IN (SELECT e.id FROM safety_events e JOIN users u ON u.id=e.actor JOIN safety_policy p ON p.college=lower(trim(u.college_name)) WHERE p.retention IS NOT NULL AND e.at < datetime('now','-'||p.retention||' days'))`,
+      );
+    }
+    await dbRun('INSERT INTO safety_events(subject,actor,action,note) VALUES (?,?,?,?)', [
+      subject,
+      actor,
+      action,
+      note ?? '',
+    ]);
+  } catch (err) {
+    console.warn('[Tracking] record event warning:', err.message);
+  }
 }
-export function campus(id) {
-  return db.prepare('SELECT lower(trim(college_name)) AS campus FROM users WHERE id=?').get(id)?.campus || '';
+
+export async function campus(id) {
+  const row = await dbGet('SELECT lower(trim(college_name)) AS campus FROM users WHERE id=?', [id]);
+  return row?.campus || '';
 }
-export const sameCampus = (a, b) => campus(a) === campus(b);
+
+export async function sameCampus(a, b) {
+  return (await campus(a)) === (await campus(b));
+}
+
 const subscribers = new Set();
-export function notifyTracking(sosId) {
+export async function notifyTracking(sosId) {
   for (const client of subscribers) {
     const user = staffSessions.resolve(client.token);
     if (!user) {
@@ -42,18 +66,28 @@ export function notifyTracking(sosId) {
     }
     const assigned =
       user.role === 'qrt' &&
-      db
-        .prepare('SELECT 1 FROM qrt_assignments WHERE emergency_id = ? AND responder_id = ?')
-        .get(sosId, user.id);
-    const alert = db.prepare("SELECT user_id,status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')").get(sosId);
-    const officer = user.role === 'officer' && alert &&
-      (!db.prepare('SELECT 1 FROM users WHERE id=? AND college_name IS NOT NULL').get(alert.user_id) || sameCampus(alert.user_id, user.id));
-    if (
-      (officer || assigned ||
-        db.prepare('SELECT 1 FROM sos_tracking WHERE sos_id=? AND user_id=?').get(sosId, user.id)) &&
-      client.socket.readyState === WebSocket.OPEN
-    )
+      (await dbGet(
+        'SELECT 1 FROM qrt_assignments WHERE emergency_id = ? AND responder_id = ?',
+        [sosId, user.id],
+      ));
+    const alert = await dbGet(
+      "SELECT user_id,status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')",
+      [sosId],
+    );
+    const hasCollege = alert
+      ? await dbGet('SELECT 1 FROM users WHERE id=? AND college_name IS NOT NULL', [alert.user_id])
+      : null;
+    const officer =
+      user.role === 'officer' &&
+      alert &&
+      (!hasCollege || (await sameCampus(alert.user_id, user.id)));
+    const trackingRow = await dbGet(
+      'SELECT 1 FROM sos_tracking WHERE sos_id=? AND user_id=?',
+      [sosId, user.id],
+    );
+    if ((officer || assigned || trackingRow) && client.socket.readyState === WebSocket.OPEN) {
       client.socket.send(JSON.stringify({ type: 'tracking_changed', sosId }));
+    }
   }
 }
 
@@ -103,27 +137,34 @@ export function attachTrackingSocket(server) {
   });
 }
 
-export function stopTracking(sosId, actor) {
-  db.prepare('UPDATE sos_tracking SET active = 0 WHERE sos_id = ?').run(sosId);
-  db.prepare('DELETE FROM sos_locations WHERE sos_id = ?').run(sosId);
-  const alert = db.prepare('SELECT status,user_id FROM sos_alerts WHERE id=?').get(sosId);
+export async function stopTracking(sosId, actor) {
+  await dbRun('UPDATE sos_tracking SET active = 0 WHERE sos_id = ?', [sosId]);
+  await dbRun('DELETE FROM sos_locations WHERE sos_id = ?', [sosId]);
+  const alert = await dbGet('SELECT status,user_id FROM sos_alerts WHERE id=?', [sosId]);
   if (alert) {
-    if (
-      !db
-        .prepare('SELECT 1 FROM safety_events WHERE subject=? AND lower(action)=lower(?)')
-        .get(sosId, alert.status)
-    )
-      record(sosId, actor || alert.user_id, alert.status);
-    // Older databases require non-null REAL columns. SQLite permits an explicit redaction sentinel.
-    db.prepare(
-      "UPDATE sos_alerts SET latitude='redacted', longitude='redacted', location_name='Location hidden', help_origin_lat=NULL,help_origin_lng=NULL,help_origin_location=NULL WHERE id=?",
-    ).run(sosId);
-    db.prepare("UPDATE qrt_assignments SET emergency_json='{}',route_json='{}' WHERE emergency_id=?").run(
-      sosId,
+    const existingEvent = await dbGet(
+      'SELECT 1 FROM safety_events WHERE subject=? AND lower(action)=lower(?)',
+      [sosId, alert.status],
     );
-    db.prepare(
+    if (!existingEvent) await record(sosId, actor || alert.user_id, alert.status);
+    if (isPostgresConfigured()) {
+      await dbRun(
+        "UPDATE sos_alerts SET latitude=NULL, longitude=NULL, location_name='Location hidden', help_origin_lat=NULL, help_origin_lng=NULL, help_origin_location=NULL WHERE id=?",
+        [sosId],
+      );
+    } else {
+      await dbRun(
+        "UPDATE sos_alerts SET latitude='redacted', longitude='redacted', location_name='Location hidden', help_origin_lat=NULL,help_origin_lng=NULL,help_origin_location=NULL WHERE id=?",
+        [sosId],
+      );
+    }
+    await dbRun("UPDATE qrt_assignments SET emergency_json='{}',route_json='{}' WHERE emergency_id=?", [
+      sosId,
+    ]);
+    await dbRun(
       "UPDATE qrt_assignments SET status='resolved',updated_at=CURRENT_TIMESTAMP WHERE emergency_id=? AND status NOT IN ('resolved','rejected')",
-    ).run(sosId);
+      [sosId],
+    );
   }
-  notifyTracking(sosId);
+  void notifyTracking(sosId);
 }

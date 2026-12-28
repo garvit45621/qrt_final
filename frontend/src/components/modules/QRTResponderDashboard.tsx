@@ -84,7 +84,11 @@ export function QRTResponderDashboard() {
     finally { setLoading(false); }
   };
   const resolveLiveSos = async (id: string) => {
-    await apiResolveSOS(id);
+    const res = await apiResolveSOS(id);
+    if (!res?.success) {
+      setError(res?.error || 'Unable to resolve SOS. Please sign in again as QRT.');
+      return;
+    }
     setLivePopupSos(null);
     void load();
   };
@@ -133,6 +137,13 @@ export function QRTResponderDashboard() {
               <span className="px-2.5 py-1 rounded-full font-bold bg-crimson-100 text-crimson-800 border border-crimson-200">
                 Not Resolved · No App Confirmation
               </span>
+              <button
+                type="button"
+                onClick={() => void resolveLiveSos(assignment.emergency_id)}
+                className="ml-auto px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-full text-xs transition-colors"
+              >
+                Mark Resolved
+              </button>
             </div>
             {(() => {
               const triage = formatTriageLabel(assignment.acoustic_triage);
