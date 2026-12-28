@@ -18,6 +18,7 @@ import { initBaileysIfLinked } from './services/whatsappBaileysService.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const HOST = process.env.HOST || '0.0.0.0';
 
 // Enable CORS and JSON parsing
 app.use(cors());
@@ -50,6 +51,6 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`[SERVER] Suraksha REST API Backend running on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`[SERVER] Suraksha REST API Backend listening on ${HOST}:${PORT}`);
 });

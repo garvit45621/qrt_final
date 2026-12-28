@@ -69,49 +69,43 @@ final/
 
 ## Getting Started
 
+Use **Node.js 22 or newer** and npm. The backend's SQLite native dependency requires Node.js 22+.
+
 ### 1. Install Dependencies
 
 ```bash
-npm run install:all
+npm install
+npm --prefix backend ci
+npm --prefix frontend ci
 ```
-
-*(Also install root devDependencies if running `npm run dev` via `concurrently`: `npm install`.)*
 
 ### 2. Configure Environment Variables
 
-Copy the example environment templates and supply your credentials:
+Copy the backend template if you want to configure optional integrations:
 
 ```bash
 cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
 ```
 
-Key variables in `backend/.env`:
-- `PORT` (e.g., `5005` or `5000`)
-- `AGNES_API_KEY`, `AGNES_BASE_URL`, `AGNES_MODEL` (optional `GEMINI_API_KEY` / `OPENAI_API_KEY`)
-- `GREENAPI_ID_INSTANCE`, `GREENAPI_API_TOKEN_INSTANCE`, `GREENAPI_PHONE` (and/or Baileys session auth)
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `TWILIO_WHATSAPP_NUMBER`
+The backend runs without third-party credentials; optional Agnes, Twilio, and Green API integrations are configured with the variables in that file. Keep real credentials out of Git.
 
-Key variables in `frontend/.env`:
-- `VITE_API_BASE_URL` pointing to your running backend URL (or leave empty on Vercel where [vercel.json](vercel.json) rewrites `/api/*`).
+### 3. Run Locally or on Another Host
 
-### 3. Run Locally
+Run the backend by itself:
 
-Start both frontend (`vite`) and backend (`node --watch index.js`):
+```bash
+npm run start:backend
+```
+
+The server listens on all network interfaces, uses the host-provided `PORT` environment variable, and defaults to port `5000`. Check `GET /api/health` to verify it is available. For clients on another machine, use the backend host's reachable IP or hostname and allow the port through its firewall. The SQLite database is created in `backend/database.sqlite` by default; set `SURAKSHA_DB_PATH` to an absolute path on persistent writable storage if database data must survive host restarts.
+
+Run both frontend and backend for local development:
 
 ```bash
 npm run dev
 ```
 
-Or run them separately:
-
-```bash
-# Terminal 1 — Backend REST API
-npm --prefix backend run start
-
-# Terminal 2 — Frontend Dev Server
-npm --prefix frontend run dev
-```
+For a separate backend terminal, use `npm --prefix backend run dev`; for the frontend, use `npm --prefix frontend run dev`. Set `VITE_API_BASE_URL` to the backend origin in the frontend environment when the API is hosted at a different origin.
 
 ### 4. Production Build, Tests & Benchmarks
 
