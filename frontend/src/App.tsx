@@ -55,7 +55,7 @@ const roleTabs: Record<StaffRole, NavTab[]> = {
   admin: ['admin', 'community', 'darkspot', 'analytics', 'privacy'],
   superadmin: ['adminhome', 'staff', 'analytics', 'privacy'],
 };
-const roleLabels: Record<StaffRole, string> = { student: 'Student', officer: 'Security Officer', qrt: 'QRT Responder', admin: 'Estates Admin', superadmin: 'System Admin' };
+const roleLabels: Record<StaffRole, string> = { student: 'Student', officer: 'Security Officer', qrt: 'QRT Responder', admin: 'Admin', superadmin: 'Admin' };
 
 function Workspace() {
   const { lang, setLang, languages } = useLanguage();

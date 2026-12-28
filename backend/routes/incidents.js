@@ -31,6 +31,29 @@ router.get('/', authenticateStaff, allowRoles('officer', 'admin'), async (req, r
   }
 });
 
+router.get('/anonymous', authenticateStaff, allowRoles('superadmin'), async (req, res) => {
+  try {
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const rawIncidents = await dbAll(
+      'SELECT * FROM incidents WHERE demo_only = ? AND (campus IS NULL OR campus=?) ORDER BY created_at DESC',
+      [isDemo, staffCampus],
+    );
+    const visible = rawIncidents.filter(
+      (inc) => !/posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`),
+    );
+    const incidents = visible.map((inc) => ({
+      ...inc,
+      is_anonymous: !inc.reporter,
+      reporter: undefined,
+      timeline: JSON.parse(inc.timeline || '[]'),
+    }));
+    return res.json({ success: true, incidents });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.get('/mine', authenticateStaff, async (req, res) => {
   const reports = await dbAll(
     'SELECT id,category,status,created_at FROM incidents WHERE reporter=? ORDER BY created_at DESC',
@@ -108,9 +131,17 @@ router.post('/', async (req, res) => {
     const staffId = staffSessions.resolve(req.headers.authorization?.slice(7))?.id || null;
     const staffCampus = staffId ? (await campus(staffId)) || null : null;
 
+    const rawMedia = typeof req.body.media_url === 'string' ? req.body.media_url.trim() : '';
+    const mediaUrl =
+      rawMedia &&
+      rawMedia.length <= 8000000 &&
+      (rawMedia.startsWith('data:image/') || rawMedia.startsWith('https://'))
+        ? rawMedia
+        : null;
+
     await dbRun(
-      `INSERT INTO incidents (id, category, location, description, date_reported, status, status_step, sla_remaining, assigned_officer, committee, timeline, demo_only, reporter, severity, campus)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO incidents (id, category, location, description, date_reported, status, status_step, sla_remaining, assigned_officer, committee, timeline, demo_only, reporter, severity, campus, media_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         category || 'General Safety Issue',
@@ -127,6 +158,7 @@ router.post('/', async (req, res) => {
         anonymous ? null : staffId,
         ['Low', 'Medium', 'High', 'Critical'].includes(req.body.severity) ? req.body.severity : 'Unrated',
         staffCampus,
+        mediaUrl,
       ],
     );
 
@@ -144,6 +176,7 @@ router.post('/', async (req, res) => {
         assigned_officer,
         committee,
         timeline,
+        media_url: mediaUrl,
       },
     });
   } catch (error) {

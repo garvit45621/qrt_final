@@ -25,7 +25,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 // Enable CORS and JSON parsing
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 // Initialize Database
 initDatabase();

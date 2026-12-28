@@ -8,12 +8,11 @@ import './AccountPages.css';
 const roles = [
   { id: 'qrt', title: 'QRT Responder', description: 'Respond to assigned emergencies.', icon: Radio },
   { id: 'officer', title: 'Security Officer', description: 'Coordinate alerts and campus response.', icon: ShieldCheck },
-  { id: 'admin', title: 'Estates Admin', description: 'Manage infrastructure and prevention.', icon: Building2 },
+  { id: 'admin', title: 'Admin', description: 'Manage campus safety, staff and oversight.', icon: Building2 },
 ];
 const demoAccounts = [
   { role: 'officer', label: 'Security Officer', id: 'QRT-ALPHA-04', passkey: 'badge123', scope: 'personnel' as const },
-  { role: 'admin', label: 'Estates Admin', id: 'ADM-ESTATES-09', passkey: 'admin123', scope: 'personnel' as const },
-  { role: 'superadmin', label: 'System Admin', id: 'SUPER-GOV-01', passkey: 'super123', scope: 'admin' as const },
+  { role: 'superadmin', label: 'Admin', id: 'SUPER-GOV-01', passkey: 'super123', scope: 'admin' as const },
 ];
 const qrtDemoIds = [
   'QRT-UNIT-01',

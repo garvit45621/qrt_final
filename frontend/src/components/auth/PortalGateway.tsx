@@ -14,10 +14,9 @@ interface PortalGatewayProps {
 }
 
 export const workspaces = [
-  { role: 'superadmin' as const, title: 'System Admin', description: 'Manage users, permissions and settings.', icon: ShieldCheck, user: { name: '', id: '' } },
+  { role: 'superadmin' as const, title: 'Admin', description: 'Manage users, permissions, prevention and settings.', icon: ShieldCheck, user: { name: '', id: '' } },
   { role: 'qrt' as const, title: 'QRT Responder', description: 'Respond to assigned emergencies.', icon: ShieldAlert, user: { name: '', id: '' } },
   { role: 'officer' as const, title: 'Security Officer', description: 'Monitor alerts and coordinate responses.', icon: Radio, user: { name: '', id: '' } },
-  { role: 'admin' as const, title: 'Estates Admin', description: 'Manage prevention and campus oversight.', icon: Building2, user: { name: '', id: '' } },
 ];
 
 const features = [

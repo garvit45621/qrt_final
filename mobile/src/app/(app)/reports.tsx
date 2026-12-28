@@ -67,20 +67,32 @@ export default function ReportsScreen() {
 
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images', 'videos'],
-      quality: 0.8,
+      quality: 0.7,
       exif: false,
+      base64: true,
     });
 
     if (result.canceled || !result.assets[0]) return;
     const asset = result.assets[0];
 
-    if (asset.type === 'image') {
-      // Re-encode image to strip any remaining EXIF/location metadata
-      const cleaned = await ImageManipulator.manipulateAsync(asset.uri, [], {
-        compress: 0.8,
-        format: ImageManipulator.SaveFormat.JPEG,
+    if (asset.type === 'image' || !asset.type) {
+      // Resize & re-encode image to strip any remaining EXIF/location metadata and keep payload fast
+      const cleaned = await ImageManipulator.manipulateAsync(
+        asset.uri,
+        [{ resize: { width: 1024 } }],
+        {
+          compress: 0.6,
+          format: ImageManipulator.SaveFormat.JPEG,
+          base64: true,
+        },
+      );
+      const b64 = cleaned.base64 || asset.base64;
+      setMedia({
+        uri: cleaned.uri,
+        type: 'image',
+        metadataStripped: true,
+        base64DataUrl: b64 ? `data:image/jpeg;base64,${b64}` : undefined,
       });
-      setMedia({ uri: cleaned.uri, type: 'image', metadataStripped: true });
     } else {
       setMedia({ uri: asset.uri, type: 'video', metadataStripped: true });
     }

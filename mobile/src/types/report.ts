@@ -4,6 +4,7 @@ export interface ReportMedia {
   uri: string;
   type: 'image' | 'video';
   metadataStripped: boolean;
+  base64DataUrl?: string;
 }
 
 export interface IncidentReport {

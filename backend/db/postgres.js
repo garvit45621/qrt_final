@@ -111,9 +111,11 @@ export async function initPostgresSchema() {
       campus TEXT,
       reporter TEXT,
       severity TEXT DEFAULT 'Unrated',
+      media_url TEXT,
       demo_only INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    ALTER TABLE incidents ADD COLUMN IF NOT EXISTS media_url TEXT;
 
     CREATE TABLE IF NOT EXISTS dark_spots (
       id TEXT PRIMARY KEY,
