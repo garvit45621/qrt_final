@@ -1,9 +1,9 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
-export const STAFF_ROLES = Object.freeze(['superadmin', 'officer', 'qrt', 'admin']);
+export const STAFF_ROLES = Object.freeze(['superadmin', 'officer', 'qrt', 'admin', 'student']);
 export const ROLE_LABELS = Object.freeze({
   superadmin: 'System Admin', officer: 'Security Officer', qrt: 'QRT Responder',
-  admin: 'Estates Admin',
+  admin: 'Estates Admin', student: 'Student',
 });
 
 export function hashPassword(password) {
@@ -36,6 +36,7 @@ export function createSessionStore({ ttlMs = 8 * 60 * 60 * 1000, now = Date.now 
       if (!session || session.expiresAt <= now()) { sessions.delete(token); return null; }
       return { ...session.user };
     },
+    active() { prune(); return [...sessions.values()].map(s=>({id:s.user.id,expiresAt:s.expiresAt})); },
     revoke(token) { sessions.delete(token); },
     revokeUser(id) { for (const [token, session] of sessions) if (session.user.id === id) sessions.delete(token); },
   };

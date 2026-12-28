@@ -112,15 +112,17 @@ test('staff login, confidential role guards, responder isolation and lifecycle o
     assert.equal((await request('/staff/responder-b', tokens['system-test'], 'PATCH', { disabled: true })).status, 200);
     assert.equal((await request('/assignments', tokens['responder-b'])).status, 401);
     assert.equal((await request('/auth/login', null, 'POST', { id: 'responder-b', role: 'qrt', passkey: 'test-password-only' })).status, 401);
-    assert.equal((await request('/staff/new-estates', tokens['system-test'], 'PATCH', { role: 'student' })).status, 400);
+    assert.equal((await request('/staff/new-estates', tokens['system-test'], 'PATCH', { role: 'posh' })).status, 400);
     assert.equal((await request('/maintenance', tokens['officer-test'])).status, 403);
-    const task = await request('/maintenance', tokens['estates-test'], 'POST', { hazard_id: 'DS-101', assignee: 'Test electrical team', notes: 'Repair test fixture' });
+    const hazard=await request('/darkspots',tokens['estates-test'],'POST',{title:'Unlit gate',location:'Gate',latitude:12,longitude:77});
+    assert.equal(hazard.status,201);
+    const task = await request('/maintenance', tokens['estates-test'], 'POST', { hazard_id: hazard.data.darkSpot.id, assignee: 'Test electrical team', notes: 'Repair test fixture' });
     assert.equal(task.status, 201);
-    assert.equal((await request('/maintenance', tokens['estates-test'], 'POST', { hazard_id: 'DS-101', assignee: 'Duplicate owner' })).status, 409);
+    assert.equal((await request('/maintenance', tokens['estates-test'], 'POST', { hazard_id: hazard.data.darkSpot.id, assignee: 'Duplicate owner' })).status, 409);
     assert.equal((await request(`/maintenance/${task.data.task.id}`, tokens['estates-test'], 'PATCH', { status: 'in_progress' })).status, 200);
     assert.equal((await request(`/maintenance/${task.data.task.id}`, tokens['estates-test'], 'PATCH', { status: 'resolved' })).status, 200);
     const maintenanceRecords = (await request('/maintenance', tokens['estates-test'])).data;
     assert.equal(maintenanceRecords.tasks[0].status, 'resolved');
-    assert.equal(maintenanceRecords.hazards.find(hazard => hazard.id === 'DS-101').status, 'Resolved');
+    assert.equal(maintenanceRecords.hazards.find(item => item.id === hazard.data.darkSpot.id).status, 'Resolved');
   } finally { await new Promise(resolve => server.close(resolve)); db.close(); }
 });

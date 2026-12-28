@@ -1040,6 +1040,20 @@ h1, h2, h3 { font-family: 'Bricolage Grotesque', 'Arial Black', sans-serif; }
 .account-error { background: #fff0ee; color: #9d261d; }
 .account-return { display: flex; gap: 10px; align-items: center; justify-content: center; margin-top: 24px; text-decoration: none; }
 .staff-login-page .access-info a { text-decoration: underline; text-underline-offset: 4px; }
+.staff-login-page .gateway-form { max-width: 560px; }
+.staff-login-page .gateway-form h1 { font-size: clamp(36px, 5vw, 64px); }
+.auth-methods { display: grid; gap: 10px; margin: 24px 0 8px; }
+.auth-method { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 46px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: white; color: var(--ink); font-weight: 700; cursor: pointer; transition: border-color .2s, background .2s, transform .2s; }
+.auth-method:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--brand); }
+.auth-method.active { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, white); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent); }
+.auth-method.unavailable { color: var(--muted); cursor: not-allowed; background: var(--paper); }
+.auth-method small { font-size: 10px; font-weight: 600; margin-left: auto; }
+.google-g { font-size: 18px; font-weight: 800; color: #4285f4; }
+.password-field { display: grid; gap: 10px; }
+.password-input-wrap { position: relative; }
+.password-input-wrap input { padding-right: 48px; }
+.password-toggle { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
+.password-toggle:hover { color: var(--ink); background: var(--sand-100); }
 .staff-login-header { width: min(calc(100% - 80px), 1200px); margin: 28px auto 12px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .staff-login-header a { color: inherit; text-decoration: none; }
 .staff-back-link { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
@@ -1078,3 +1092,4 @@ h1, h2, h3 { font-family: 'Bricolage Grotesque', 'Arial Black', sans-serif; }
 .admin-home-map p { margin-top: 12px; color: var(--muted); font-size: 13px; }
 .admin-home-map-empty { display: grid; place-items: center; gap: 10px; min-height: 320px; border-radius: 18px; background: var(--paper); text-align: center; }
 @media (max-width: 700px) { .admin-home-intro { align-items: start; flex-direction: column; } .admin-home-stats { grid-template-columns: 1fr; } }
+.sos-map-pin { background: #d92035; border: 3px solid white; border-radius: 50%; box-shadow: 0 0 0 5px #d9203540, 0 2px 8px #0005; }

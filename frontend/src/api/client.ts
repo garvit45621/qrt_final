@@ -1,6 +1,17 @@
 // Suraksha API Client
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 let staffToken: string | null = null;
+export function openTrackingSocket(onEvent: (event: { type: string; sosId?: string }) => void, onConnection: (connected: boolean) => void) {
+  const url = new URL(`${BASE_URL}/api/tracking/socket`, window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(url);
+  socket.onopen = () => socket.send(JSON.stringify({ token: staffToken }));
+  socket.onmessage = event => {
+    try { const data = JSON.parse(event.data); if (data.type === 'connected') onConnection(true); onEvent(data); } catch { /* ignore invalid messages */ }
+  };
+  socket.onclose = () => onConnection(false);
+  return socket;
+}
 export function clearStaffSession() {
   const token = staffToken;
   staffToken = null;
@@ -19,7 +30,7 @@ const fetch: typeof globalThis.fetch = (input, init) => {
 export async function staffRequest(path: string, init?: RequestInit) {
   const response = await fetch(`${BASE_URL}/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Request failed');
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: response.status });
   return data;
 }
 
@@ -92,6 +103,7 @@ export interface IncidentPayload {
   location: string;
   description: string;
   anonymous?: boolean;
+  severity?: string;
 }
 
 export interface DarkSpotPayload {
@@ -115,12 +127,12 @@ export async function checkServerHealth() {
 }
 
 // 2. Auth Login
-export async function apiLogin(role: string | undefined, userDetails: { name?: string; id: string; passkey?: string }) {
+export async function apiLogin(role: string | undefined, userDetails: { name?: string; id: string; passkey?: string }, portal?: 'personnel' | 'admin') {
   try {
     const res = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, ...userDetails }),
+      body: JSON.stringify({ role, portal, ...userDetails }),
     });
     if (res.ok) {
       const data = await res.json();
@@ -441,7 +453,7 @@ export async function apiResolveSOS(id: string) {
   } catch (err) {
     console.warn('[API Client] Server offline resolving SOS');
   }
-  return { success: true };
+  return { success: false };
 }
 
 // Clear All Past SOS Alerts (Test/Purge Action)

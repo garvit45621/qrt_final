@@ -15,9 +15,11 @@ import communityRoutes from './routes/community.js';
 import agnesRoutes from './routes/agnes.js';
 import whatsappRoutes from './routes/whatsapp.js';
 import { initBaileysIfLinked } from './services/whatsappBaileysService.js';
+import trackingRoutes from './routes/tracking.js';
+import { attachTrackingSocket } from './services/sosTracking.js';
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5005;
 const HOST = process.env.HOST || '0.0.0.0';
 
 // Enable CORS and JSON parsing
@@ -31,6 +33,7 @@ initBaileysIfLinked();
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/assignments', assignmentRoutes);
+app.use('/api/tracking', trackingRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/sos', sosRoutes);
@@ -51,6 +54,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`[SERVER] Suraksha REST API Backend listening on ${HOST}:${PORT}`);
 });
+attachTrackingSocket(server);

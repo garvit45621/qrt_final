@@ -3,8 +3,8 @@ import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 import twilio from 'twilio';
-import { deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
 import { getWhatsAppGatewayStatus, getWhatsAppSubscribers, isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
+import { stopTracking, record, sameCampus } from '../services/sosTracking.js';
 
 const router = express.Router();
 router.use((req, res, next) => {
@@ -17,6 +17,22 @@ router.use((req, res, next) => {
   return authenticateStaff(req, res, () => allowRoles(...roles)(req, res, next));
 });
 
+function visible(req,alert) {
+  if (!alert || Boolean(alert.demo_only)!==demoMode(req)) return false;
+  if (req.staff.role==='qrt') return !!db.prepare("SELECT 1 FROM qrt_assignments WHERE emergency_id=? AND responder_id=? AND status NOT IN ('resolved','rejected')").get(alert.id,req.staff.id);
+  return !db.prepare('SELECT 1 FROM users WHERE id=? AND college_name IS NOT NULL').get(alert.user_id) || sameCampus(alert.user_id,req.staff.id);
+}
+router.param('id',(req,res,next,id)=>{
+  if(req.staff?.role==='qrt' && req.method==='POST')return res.status(403).json({error:'Use assignment status transitions.'});
+  if(req.staff && !visible(req,db.prepare('SELECT * FROM sos_alerts WHERE id=?').get(id))) return res.status(404).json({error:'Alert unavailable'});
+  next();
+});
+router.post('/:id/events',allowRoles('officer'),(req,res)=>{
+  const {action,note}=req.body;
+  if(!['note','critical'].includes(action)||typeof note!=='string'||!note.trim()||note.length>1000) return res.status(400).json({error:'Provide a note up to 1000 characters.'});
+  record(req.params.id,req.staff.id,action,note.trim());
+  res.json({success:true});
+});
 // Helper to initialize Twilio client safely
 function getTwilioClient() {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
@@ -33,6 +49,7 @@ function getTwilioClient() {
 
 // Unified WhatsApp Dispatch (Priority 1: Unlimited Free Baileys Gateway; Fallback: Green API)
 export async function sendGreenApiWhatsApp(messageBody, targetPhone) {
+  if(process.env.SURAKSHA_PREVIEW==='1')return {success:false,error:'Preview messaging disabled'};
   const fallbackSubscriber = getWhatsAppSubscribers()[0]?.phone || '';
   const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
   const effectiveTarget = targetPhone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
@@ -90,10 +107,14 @@ router.get('/active', (req, res) => {
   try {
     const showAll = req.query.all === 'true';
     const query = showAll
-      ? 'SELECT * FROM sos_alerts WHERE demo_only = ? ORDER BY created_at DESC LIMIT 50'
-      : "SELECT * FROM sos_alerts WHERE demo_only = ? AND status NOT IN ('RESOLVED', 'CANCELLED') ORDER BY created_at DESC LIMIT 30";
+      ? 'SELECT * FROM sos_alerts WHERE demo_only = ? ORDER BY created_at DESC'
+      : "SELECT * FROM sos_alerts WHERE demo_only = ? AND status NOT IN ('RESOLVED', 'CANCELLED') ORDER BY created_at DESC";
     const rawAlerts = db.prepare(query).all(demoMode(req) ? 1 : 0);
-    const alerts = rawAlerts.map((alert) => {
+    const alerts = rawAlerts.filter(a=>visible(req,a)).map((alert) => {
+      const events=db.prepare('SELECT action,at,note,actor FROM safety_events WHERE subject=? ORDER BY id').all(alert.id);
+      if(['RESOLVED','CANCELLED'].includes(alert.status)) return {id:alert.id,status:alert.status,created_at:alert.created_at,events:events.map(({action,at})=>({action,at}))};
+      alert.events=req.staff.role==='officer'?events:events.map(({action,at})=>({action,at}));
+      alert.updated=db.prepare('SELECT received_at FROM sos_locations WHERE sos_id=? ORDER BY id DESC LIMIT 1').get(alert.id)?.received_at || alert.created_at;
       let isoCreated = alert.created_at;
       if (isoCreated && !isoCreated.endsWith('Z') && !isoCreated.includes('T') && !isoCreated.includes('+')) {
         isoCreated = isoCreated.replace(' ', 'T') + 'Z';
@@ -111,6 +132,7 @@ router.get('/active', (req, res) => {
 
 // POST /api/sos/trigger - Trigger 1-Touch SOS Distress Signal (Sends DB log + Twilio SMS & WhatsApp)
 router.post('/trigger', async (req, res) => {
+  if(process.env.SURAKSHA_PREVIEW==='1')return res.status(403).json({error:'Use the authenticated SOS control in preview.'});
   if (demoMode(req)) return res.status(403).json({ error: 'Demo accounts cannot send emergency alerts.' });
   const {
     user_id,
@@ -125,13 +147,14 @@ router.post('/trigger', async (req, res) => {
     transit_distance,
   } = req.body;
 
-  const targetUserId = user_id || 'SURAKSHA-2026-8941';
+  if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180) return res.status(400).json({error:'Valid GPS required'});
+  const targetUserId = user_id || 'Unidentified';
 
   // Deduplicate rapid double-taps from the same user within 4 seconds (using epoch math to avoid ISO 'T' vs ' ' string bug)
   try {
     const recent = db
       .prepare(
-        "SELECT * FROM sos_alerts WHERE user_id = ? AND status = 'ACTIVE_DISPATCH' AND CAST(strftime('%s', created_at) AS INTEGER) >= (CAST(strftime('%s', 'now') AS INTEGER) - 4) ORDER BY created_at DESC LIMIT 1"
+        "SELECT id,status FROM sos_alerts WHERE NOT EXISTS (SELECT 1 FROM sos_tracking t WHERE t.sos_id=sos_alerts.id) AND user_id = ? AND status = 'ACTIVE_DISPATCH' AND CAST(strftime('%s', created_at) AS INTEGER) >= (CAST(strftime('%s', 'now') AS INTEGER) - 4) ORDER BY created_at DESC LIMIT 1"
       )
       .get(targetUserId);
 
@@ -147,33 +170,15 @@ router.post('/trigger', async (req, res) => {
     console.warn('[DB DEDUP CHECK]', dedupErr.message);
   }
 
-  let liveDarkSpots = [];
-  try {
-    liveDarkSpots = db.prepare('SELECT * FROM dark_spots').all();
-  } catch (e) {}
-
-  const agnesPlan = deterministicPhysicalRescueSolver(
-    { id: `SOS-${Date.now()}`, latitude: latitude || 13.1332, longitude: longitude || 77.5670, location_name },
-    liveDarkSpots,
-    DEFAULT_QRT_UNITS
-  );
-
   const nowIso = new Date().toISOString();
   const id = `SOS-${Date.now()}`;
   const alertRecord = {
     id,
     user_id: targetUserId,
-    user_name: user_name || 'Aanya Sharma',
-    latitude: latitude || 13.1332,
-    longitude: longitude || 77.5670,
-    location_name: location_name || 'Campus Yelahanka Gate 2',
-    help_origin_location: help_origin_location || agnesPlan.assigned_unit?.origin || 'QRT Command Base #1 - Main Gate (13.1310° N, 77.5650° E)',
-    help_origin_lat: help_origin_lat || 13.1310,
-    help_origin_lng: help_origin_lng || 77.5650,
-    transit_distance: transit_distance || `${agnesPlan.metrics.transit_distance_meters}m (ETA ${agnesPlan.metrics.eta_seconds}s)`,
-    status: 'ACTIVE_DISPATCH',
-    assigned_unit: agnesPlan.assigned_unit ? `${agnesPlan.assigned_unit.officer} (${agnesPlan.assigned_unit.name})` : 'Officer Vikram S. (QRT Alpha)',
-    eta_seconds: agnesPlan.metrics?.eta_seconds || 90,
+    user_name: user_name || 'Unidentified',
+    latitude,longitude,location_name:location_name||'Shared GPS location',
+    help_origin_location:null,help_origin_lat:null,help_origin_lng:null,transit_distance:null,
+    status:'ACTIVE_DISPATCH',assigned_unit:null,eta_seconds:null,
     created_at: nowIso,
   };
 
@@ -202,14 +207,9 @@ router.post('/trigger', async (req, res) => {
     // --- EMERGENCY DISPATCH (PARALLEL FAST DISPATCH VIA GREEN API & TWILIO) ---
     const fallbackSubscriber = getWhatsAppSubscribers()[0]?.phone || '';
     const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
-    const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
+    const recipientPhone = process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
     const agnesContext = req.body.agnes_context || '';
-    const safeHavenLine = agnesPlan?.student_guidance?.action || 'Proceed towards nearest Solar Blue-Light Station';
-    const routeScore = agnesPlan?.metrics?.route_safety_score || 96;
-    const routeLumens = agnesPlan?.metrics?.average_route_lumens || 125;
-
-    const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}\n*Assigned QRT:* ${alertRecord.assigned_unit}\n*Help Dispatched From:* ${alertRecord.help_origin_location}\n*Transit Distance:* ${alertRecord.transit_distance}\n*Agnes AI Safe Haven:* ${safeHavenLine}\n*Agnes Route Safety:* ${routeScore}/100 (${routeLumens} lm • 0 Darkspots)${agnesContext ? `\n*Agnes AI Triage:* ${agnesContext}` : ''}\n*GPS Live Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}\n*Status:* QRT En Route (ETA ${alertRecord.eta_seconds}s)`;
-
+    const waBody = 'Suraksha SOS '+id+'. Open the security dashboard to review the alert.';
     // Fire Green API & Twilio dispatches in parallel for instant sub-second response
     const greenApiPromise = sendGreenApiWhatsApp(waBody, recipientPhone);
     const twilioSmsPromise = (async () => {
@@ -219,7 +219,7 @@ router.post('/trigger', async (req, res) => {
       const formattedTo = digitsOnly.length === 10 ? `+91${digitsOnly}` : digitsOnly ? `+${digitsOnly}` : '';
       if (client && fromPhone && formattedTo) {
         try {
-          const smsBody = `SURAKSHA EMERGENCY SOS: Student ${alertRecord.user_name} (${alertRecord.user_id}) alert at ${alertRecord.location_name}. ${alertRecord.assigned_unit} dispatched. Agnes Safe Haven: ${safeHavenLine}. Map: https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}`;
+          const smsBody = waBody;
           const smsResult = await client.messages.create({
             body: smsBody,
             from: fromPhone,
@@ -249,12 +249,10 @@ router.post('/trigger', async (req, res) => {
     return res.status(201).json({
       success: true,
       sosAlert: alertRecord,
-      agnesGuidance: agnesPlan.student_guidance,
-      agnesMetrics: agnesPlan.metrics,
       dispatchAlerts: {
         sms: smsStatus,
         whatsapp: whatsappStatus,
-        recipient: recipientPhone,
+
       },
     });
   } catch (error) {
@@ -265,9 +263,8 @@ router.post('/trigger', async (req, res) => {
 // POST /api/sos/clear-all - Purge all past test SOS alerts
 router.post('/clear-all', (req, res) => {
   try {
-    const stmt = db.prepare('DELETE FROM sos_alerts WHERE demo_only = ?');
-    const info = stmt.run(demoMode(req) ? 1 : 0);
-    return res.json({ success: true, message: `Cleared ${info.changes} SOS alerts.` });
+    return res.status(403).json({error:'Bulk deletion of emergency records is disabled.'});
+
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -291,11 +288,12 @@ router.get('/:id/status', (req, res) => {
 router.post('/:id/acknowledge', (req, res) => {
   const { id } = req.params;
   try {
-    const info = db.prepare("UPDATE sos_alerts SET status = 'ACKNOWLEDGED' WHERE id = ? AND status NOT IN ('RESOLVED', 'CANCELLED')").run(id);
+    const info = db.prepare("UPDATE sos_alerts SET status = 'ACKNOWLEDGED' WHERE id = ? AND status = 'ACTIVE_DISPATCH'").run(id);
     if (!info.changes) {
       return res.status(404).json({ error: 'Active SOS alert not found' });
     }
     try { db.prepare('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?').run(id); } catch {}
+    record(id,req.staff.id,'acknowledged');
     return res.json({ success: true, status: 'ACKNOWLEDGED', message: `SOS ${id} marked as ACKNOWLEDGED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -306,13 +304,11 @@ router.post('/:id/acknowledge', (req, res) => {
 router.post('/:id/resolve', (req, res) => {
   const { id } = req.params;
   try {
-    const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ?");
+    const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
     try { db.prepare('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?').run(id); } catch {}
-    const sosRow = db.prepare('SELECT user_name, user_id, location_name, assigned_unit FROM sos_alerts WHERE id = ?').get(id);
-    void sendGreenApiWhatsApp(
-      `✅ *SURAKSHA SOS UPDATE: RESOLVED* ✅\n\n*SOS ID:* ${id}\n*Student:* ${sosRow?.user_name || 'Student'} (${sosRow?.user_id || 'N/A'})\n*Location:* ${sosRow?.location_name || 'Campus'}\n*Handled By:* ${sosRow?.assigned_unit || 'QRT Responder'}\n*Status:* RESOLVED`
-    );
+    void sendGreenApiWhatsApp('Suraksha SOS '+id+' resolved.');
+    stopTracking(id,req.staff.id);
     return res.json({ success: true, message: `SOS ${id} marked as RESOLVED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -323,8 +319,9 @@ router.post('/:id/resolve', (req, res) => {
 router.post('/:id/cancel', (req, res) => {
   const { id } = req.params;
   try {
-    const stmt = db.prepare("UPDATE sos_alerts SET status = 'CANCELLED' WHERE id = ? AND demo_only = ?");
+    const stmt = db.prepare("UPDATE sos_alerts SET status = 'CANCELLED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
+    stopTracking(id,req.staff.id);
     return res.json({ success: true, message: `SOS ${id} cancelled.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

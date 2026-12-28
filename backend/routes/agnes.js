@@ -1,3 +1,4 @@
+import {record} from '../services/sosTracking.js';
 import express from 'express';
 import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
@@ -20,7 +21,7 @@ router.use('/posh-triage', (req, res) => res.status(410).json({ error: 'This mod
 // Helper to fetch live darkspots from DB if none provided
 function getLiveDarkSpots() {
   try {
-    return db.prepare('SELECT * FROM dark_spots').all();
+    return db.prepare('SELECT title,location,severity,status FROM dark_spots WHERE campus IS NULL AND demo_only=0').all();
   } catch (e) {
     return [];
   }
@@ -130,16 +131,12 @@ router.post('/acoustic-triage', async (req, res) => {
       durationSeconds: durationSeconds ? Number(durationSeconds) : 3,
     });
 
-    // If auto-escalated and an active SOS ID exists, escalate in SQLite database
     if (triageResult.auto_escalated && sos_id) {
-      try {
-        const stmt = db.prepare(
-          "UPDATE sos_alerts SET status = 'CODE_RED_CRITICAL_ACOUSTIC_ESCALATED', assigned_unit = 'Officer Vikram S. (QRT Alpha DUAL-PINCER)' WHERE id = ?"
-        );
-        stmt.run(sos_id);
-      } catch (dbErr) {
-        console.warn('[DB SOS ESCALATE ERROR]', dbErr.message);
-      }
+      return authenticateStaff(req,res,()=>{
+        if(!db.prepare('SELECT 1 FROM sos_tracking WHERE active=1 AND sos_id=? AND user_id=?').get(sos_id,req.staff.id))return res.status(404).json({error:'Active SOS unavailable'});
+        record(sos_id,req.staff.id,'critical','Acoustic alert for officer review');
+        return res.json({success:true,triage:triageResult});
+      });
     }
 
     return res.json({ success: true, triage: triageResult });

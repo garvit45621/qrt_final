@@ -1,3 +1,4 @@
+import {DispatchMap} from './CampusOperations';
 import React, { useState, useEffect, useRef } from 'react';
 import { useDialogFocus } from '../motion/useDialogFocus';
 import { Shield, AlertTriangle, Clock, MapPin, CheckCircle2, ChevronRight, UserPlus, Phone, Radio, Filter, ArrowUpRight, Navigation, FileText, Copy, Check, ExternalLink, RefreshCw, Trash2, LightbulbOff, Sparkles } from 'lucide-react';
@@ -119,7 +120,7 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
             id: inc.id,
             title: `Manual Student Report: ${inc.category}`,
             category: inc.category || 'General Safety Report',
-            severity: (inc.category || '').toLowerCase().includes('harassment') || (inc.category || '').toLowerCase().includes('posh') || (inc.category || '').toLowerCase().includes('assault') ? 'critical' : 'high',
+            severity: (inc.severity||'Unrated').toLowerCase(),
             location: inc.location || 'Campus Main Grounds',
             helpOriginLocation: 'Student Safety Portal App (Manual Filing)',
             helpOriginName: 'Student Safety Portal App',
@@ -175,35 +176,11 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
       return timeB - timeA;
     });
 
-    setIncidents((prev) => {
-      const updated = mapped.map((newItem: any) => {
-        const existing = prev.find((p) => p.id === newItem.id);
-        return existing
-          ? {
-              ...newItem,
-              lifecycle: existing.lifecycle,
-              assignedOfficer: existing.assignedOfficer,
-              time: newItem.time,
-              slaCountdown: newItem.slaCountdown,
-            }
-          : newItem;
-      });
-      prev.forEach((item) => {
-        if (!updated.some((u: any) => u.id === item.id) && item.lifecycle !== 'Resolved' && item.lifecycle !== 'RESOLVED') {
-          updated.push(item);
-        }
-      });
-      const filtered = updated.filter((item: any) => item.lifecycle !== 'Resolved' && item.lifecycle !== 'RESOLVED');
-
-      // Always sort filtered incidents so latest SOS signal is at the top (index 0)
-      return filtered.sort((a: any, b: any) => {
-        if (a.category === 'SOS Distress Signal' && b.category !== 'SOS Distress Signal') return -1;
-        if (b.category === 'SOS Distress Signal' && a.category !== 'SOS Distress Signal') return 1;
-        const timeA = a.rawCreatedAt ? new Date(a.rawCreatedAt).getTime() : 0;
-        const timeB = b.rawCreatedAt ? new Date(b.rawCreatedAt).getTime() : 0;
-        return timeB - timeA;
-      });
-    });
+    const current = mapped.filter((item:any)=>!['Resolved','RESOLVED','CANCELLED'].includes(item.lifecycle));
+    setIncidents(current);
+    const refreshSelection=(old:any)=>old?current.find((item:any)=>item.id===old.id)||null:null;
+    setSelectedIncident(refreshSelection);
+    setLivePopupIncident(refreshSelection);
 
     if (initialSosLoadRef.current) {
       initialSosLoadRef.current = false;
@@ -231,144 +208,22 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     }
   }, [incidents, selectedIncident]);
 
-  const handleSimulateLiveSOS = async () => {
-    let lat = 13.1332;
-    let lng = 77.5670;
-    let locName = 'Campus Yelahanka Gate 2 (13.1332° N, 77.5670° E)';
-    let transitText = '420 meters (ETA 90s)';
-
-    if (navigator.geolocation) {
-      try {
-        const pos: any = await new Promise((res, rej) =>
-          navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 5000 })
-        );
-        lat = Number(pos.coords.latitude.toFixed(4));
-        lng = Number(pos.coords.longitude.toFixed(4));
-        locName = await reverseGeocodeLocation(lat, lng);
-        const dist = calculateHaversineDistance(13.1310, 77.5650, lat, lng);
-        transitText = dist.text;
-      } catch (e) {
-        console.warn('[GPS GET CURRENT]', e);
-      }
-    }
-
-    const newId = `SOS-${Date.now().toString().slice(-4)}`;
-    const currentTimeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-    const newRecord = {
-      id: newId,
-      title: 'Voice / Touch Emergency SOS Signal',
-      category: 'SOS Distress Signal',
-      severity: 'critical',
-      location: locName,
-      helpOriginLocation: 'QRT Command Post 1 - Main Gate (13.1310° N, 77.5650° E)',
-      helpOriginName: 'QRT Command Post 1 - Main Gate',
-      helpOriginCoords: '13.1310° N, 77.5650° E',
-      transitDistance: transitText,
-      time: currentTimeStr,
-      slaCountdown: '01:00',
-      slaBreached: false,
-      lifecycle: 'Active Dispatch',
-      assignedOfficer: 'Officer Vikram S. (QRT Alpha)',
-      caller: 'Live Student SOS',
-      aiScore: 99,
-      notes: 'Real SOS telemetry received. Responder help dispatched from QRT Post #1.',
-    };
-
-    try {
-      await apiTriggerSOS({
-        latitude: lat,
-        longitude: lng,
-        location_name: newRecord.location,
-        help_origin_location: newRecord.helpOriginLocation,
-        help_origin_lat: 13.1310,
-        help_origin_lng: 77.5650,
-        transit_distance: newRecord.transitDistance,
-      });
-    } catch (e) {
-      console.warn('Backend offline, adding to live dashboard stream');
-    }
-
-    seenSosIdsRef.current.add(newRecord.id);
-    setIncidents((prev) => [newRecord, ...prev]);
-    setSelectedIncident(newRecord);
-    setLivePopupIncident(newRecord);
+  const updateLifecycle = async (id:string,status:string)=>{
+    setDispatchError('');
+    try{
+      await staffRequest('/incidents/'+encodeURIComponent(id)+'/status',{method:'PATCH',body:JSON.stringify({status})});
+      await loadAlerts();
+    }catch(error){setDispatchError((error as Error).message)}
   };
-
-  const handleResolveSOS = async (id: string) => {
-    try {
-      await apiResolveSOS(id);
-    } catch (e) {}
-
-    setIncidents((prev) => prev.filter((inc) => inc.id !== id));
-    if (selectedIncident && selectedIncident.id === id) {
-      setSelectedIncident(null);
-    }
-    if (livePopupIncident && livePopupIncident.id === id) {
-      setLivePopupIncident(null);
-    }
-  };
-
-  const handleClearAllSOS = async () => {
-    try {
-      await apiClearAllSOS();
-    } catch (e) {}
-
-    setIncidents([]);
-    setSelectedIncident(null);
-    setLivePopupIncident(null);
-  };
-
-  const updateLifecycle = (id: string, newStage: string) => {
-    if (newStage === 'Resolved' || newStage === 'RESOLVED') {
-      handleResolveSOS(id);
-      return;
-    }
-
-    setIncidents((prev) =>
-      prev.map((inc) => (inc.id === id ? { ...inc, lifecycle: newStage } : inc))
-    );
-    if (selectedIncident && selectedIncident.id === id) {
-      setSelectedIncident((prev: any) => ({ ...prev, lifecycle: newStage }));
-    }
-  };
-
   const handleDispatch = async () => {
     if (!selectedIncident) return;
-    setDispatchPending(true); setDispatchError('');
-    let savedAssignment: any;
-    try { const data = await staffRequest('/assignments', { method: 'POST', body: JSON.stringify({ emergency_id: selectedIncident.id, responder_id: responderId }) }); savedAssignment = data.assignment; }
-    catch (error) { setDispatchError(error instanceof Error ? error.message : 'Dispatch failed'); setDispatchPending(false); return; }
-    setDispatchPending(false);
-    const updatedHelpOrigin = savedAssignment.route?.waypoints?.[0]?.name || 'See Agnes route proposal';
-    const responderName = responders.find(responder => responder.id === responderId)?.name || responderId;
-    setIncidents((prev) =>
-      prev.map((inc) =>
-        inc.id === selectedIncident.id
-          ? {
-              ...inc,
-              assignedOfficer: responderName,
-              lifecycle: 'RESPONDER_ON_THE_WAY',
-              helpOriginLocation: updatedHelpOrigin,
-              helpOriginName: updatedHelpOrigin,
-              helpOriginCoords: 'Agnes proposed origin',
-              transitDistance: 'See Agnes route proposal',
-            }
-          : inc
-      )
-    );
-    if (selectedIncident) {
-      setSelectedIncident((prev: any) => ({
-        ...prev,
-        assignedOfficer: responderName,
-        lifecycle: 'RESPONDER_ON_THE_WAY',
-        helpOriginLocation: updatedHelpOrigin,
-        helpOriginName: updatedHelpOrigin,
-        helpOriginCoords: 'Agnes proposed origin',
-        transitDistance: 'See Agnes route proposal',
-      }));
-    }
-    setAssignModal(false);
+    setDispatchPending(true);setDispatchError('');
+    try{
+      await staffRequest('/assignments',{method:'POST',body:JSON.stringify({emergency_id:selectedIncident.id,responder_id:responderId})});
+      await loadAlerts();
+      setAssignModal(false);
+    }catch(error){setDispatchError((error as Error).message)}
+    finally{setDispatchPending(false)}
   };
 
   const generateReportText = (inc: any) => {
@@ -399,7 +254,6 @@ Transit Distance: ${inc.transitDistance}
 -----------------------------------------------------
 Lifecycle Stage: ${inc.lifecycle}
 Elapsed Dispatch Duration: ${tObj.elapsedStr}
-Dispatch Verification Hash: SHA256:${Math.random().toString(36).substring(2, 12).toUpperCase()}
 Logged By: Security Tactical Dispatch Officer
 
 =====================================================
@@ -416,7 +270,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
 
   return (
     <div className="space-y-8">
-      {/* Operational summary */}
+      {!demoMode&&<DispatchMap/>}
       <section className="loading-surface" aria-label="Saved QRT response progress">
         <h2 className="text-xl font-bold mb-4">QRT response progress</h2>
         {assignmentError && <p role="alert">{assignmentError}</p>}
@@ -439,9 +293,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
       </section>
       <div className="ops-toolbar">
         <div><h2>Incident monitor</h2><p>Automatically displays a live pop-up when an incoming SOS alert arrives.</p></div>
-        {!demoMode && <div className="ops-actions">
-          <button className="ops-action secondary" onClick={() => { if (window.confirm('Clear all SOS alerts? This may remove active alerts.')) void handleClearAllSOS(); }}><Trash2 size={16}/> Clear SOS alerts</button>
-        </div>}
+
       </div>
       {demoMode && <p className="account-message" role="status">Demo workspace: the incident stream below contains reference data. Emergency dispatch is disabled here.</p>}
 
@@ -551,11 +403,12 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 </div>
               </div>
 
-              {/* Lifecycle Stage Controls */}
+              {dispatchError && !assignModal && <p role="alert">{dispatchError}</p>}
+              {selectedIncident.id.startsWith('CASE-')&&!demoMode&&(
               <div>
                 <label className="text-xs font-bold text-espresso-800 block mb-2">Update Lifecycle Stage</label>
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                  {['Under Review', 'Assigned', 'Response Initiated', 'In Investigation', 'Escalated'].map(
+                  {['Under Review', 'In Investigation', 'Escalated', 'Resolved'].map(
                     (stage) => (
                       <button
                         key={stage}
@@ -573,9 +426,10 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 </div>
               </div>
 
+              )}
               {/* Action Buttons */}
               <div className="space-y-2">
-                {onNavigateToAgnes && (
+                {demoMode && onNavigateToAgnes && (
                   <button
                     onClick={onNavigateToAgnes}
                     className="w-full py-3 bg-gradient-to-r from-espresso-900 via-espresso-800 to-terracotta-700 text-white font-bold rounded-2xl text-xs hover:opacity-95 transition-all shadow-warm-md flex items-center justify-center gap-2 border border-terracotta-400/30"
@@ -585,7 +439,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   </button>
                 )}
 
-                {!demoMode && <button
+                {!demoMode && selectedIncident.id.startsWith('CASE-') && <button
                   onClick={() => setAssignModal(true)}
                   className="w-full py-3 bg-terracotta-500 text-white font-bold rounded-2xl text-xs hover:bg-terracotta-600 transition-colors shadow-warm-md flex items-center justify-center gap-2"
                   >

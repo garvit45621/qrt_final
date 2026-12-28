@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STAFF_ROLES, hashPassword, verifyPassword, createSessionStore, allowRoles, canAccessAssignment } from './staffAccess.js';
 
-test('four staff roles exclude students and the retired committee role', () => {
-  assert.equal(STAFF_ROLES.length, 4);
-  assert.equal(STAFF_ROLES.includes('student'), false);
+test('supported roles include students and exclude retired committee', () => {
+  assert.equal(STAFF_ROLES.length, 5);
+  assert.equal(STAFF_ROLES.includes('student'), true);
   assert.equal(STAFF_ROLES.includes('posh'), false);
-  assert.throws(() => createSessionStore().issue({ role: 'student' }));
+  assert.throws(() => createSessionStore().issue({ role: 'posh' }));
 });
 test('password hashes verify correct credentials and reject plaintext or malformed hashes', () => {
   const hash = hashPassword('a-test-password');

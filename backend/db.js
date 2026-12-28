@@ -110,6 +110,11 @@ export function initDatabase() {
     )
   `);
 
+  for (const [table, field, type] of [
+    ['incidents','campus','TEXT'],['dark_spots','campus','TEXT'],['dark_spots','latitude','REAL'],['dark_spots','longitude','REAL'],
+    ['incidents','reporter','TEXT'],['incidents','severity',"TEXT DEFAULT 'Unrated'"]
+  ]) if (!db.pragma('table_info('+table+')').some(c=>c.name===field))
+    db.exec('ALTER TABLE '+table+' ADD COLUMN '+field+' '+type);
   // 5. POSH Inquiry Vault Table
   db.exec(`
     CREATE TABLE IF NOT EXISTS posh_cases (

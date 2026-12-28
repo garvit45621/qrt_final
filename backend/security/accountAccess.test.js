@@ -32,7 +32,17 @@ test('signup approval, ID-only login and mobile recovery with expiry, limits and
     db.prepare('INSERT INTO users (id, name, role, passkey, college_name) VALUES (?, ?, ?, ?, ?)').run('approval-admin', 'Approver', 'superadmin', hashPassword('admin-test-password'), 'Test College');
     const admin = await request('/auth/login', { id: 'approval-admin', passkey: 'admin-test-password' });
     assert.equal(admin.status, 200);
-    const details = { id: 'signup-test', name: 'Test Person', mobile: '+91 9876543210', email: 'TEST@example.com', collegeName: ' Test College ', password: 'new-signup-password', role: 'superadmin' };
+    const person = { name: 'Person', email: 'person@example.com', password: 'person-password-123', role: 'student' };
+    assert.equal((await request('/auth/signup', { ...person, role: 'superadmin' })).status, 400);
+    assert.equal((await request('/auth/signup', person)).status, 201);
+    const signed = await request('/auth/login', { id: person.email, passkey: person.password, portal: 'personnel' });
+    assert.equal(signed.status, 200);
+    assert.equal(signed.data.user.role, 'student');
+    assert.equal((await request('/staff', null, signed.data.token, 'GET')).status, 403);
+    assert.equal((await request('/auth/login', { id: person.email, passkey: person.password, portal: 'admin' })).status, 401);
+    assert.equal((await request('/auth/login', { id: 'approval-admin', passkey: 'admin-test-password', portal: 'personnel' })).status, 401);
+    assert.equal((await request('/auth/login', { id: 'approval-admin', passkey: 'admin-test-password', portal: 'admin' })).status, 200);
+    const details = { id: 'signup-test', name: 'Test Person', mobile: '+91 9876543210', email: 'TEST@example.com', collegeName: ' Test College ', password: 'new-signup-password', role: 'qrt' };
     assert.equal((await request('/auth/signup', { ...details, role: undefined })).status, 400);
     assert.equal((await request('/auth/signup', { ...details, role: 'posh' })).status, 400);
     assert.equal((await request('/auth/signup', { ...details, mobile: '123' })).status, 400);
@@ -40,7 +50,7 @@ test('signup approval, ID-only login and mobile recovery with expiry, limits and
     assert.equal((await request('/auth/signup', details)).status, 409);
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(details.id);
     assert.equal(user.mobile, '+919876543210'); assert.equal(user.email, 'test@example.com'); assert.equal(user.college_name, 'Test College');
-    assert.equal(user.disabled, 1); assert.equal(user.registration_pending, 1); assert.equal(user.role, 'superadmin');
+    assert.equal(user.disabled, 1); assert.equal(user.registration_pending, 1); assert.equal(user.role, 'qrt');
     assert.notEqual(user.passkey, details.password);
     assert.equal((await request('/auth/login', { id: details.id, passkey: details.password })).status, 401);
     const pending = await request('/auth/password/request', { mobile: user.mobile });

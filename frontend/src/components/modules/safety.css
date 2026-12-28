@@ -1,0 +1,125 @@
+.sos-map-pin.unit {
+  background: #165cb7;
+  border-radius: 2px;
+}
+.safety-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(16px, 3vw, 32px);
+  margin-bottom: 22px;
+  background: #fff;
+  border: 1px solid #deded9;
+  border-radius: 22px;
+  color: #202926;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.safety-panel h2 {
+  font-size: 1.4rem;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+}
+.safety-panel p,
+.safety-panel li {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.safety-panel summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 12px 0;
+}
+.safety-panel details {
+  border-top: 1px solid #deded9;
+}
+.safety-panel :is(input, select, button:not(.safety-sos)),
+.safety-row :is(input, select, button) {
+  border: 1px solid #c9cecc;
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.safety-panel input {
+  display: block;
+  width: 100%;
+  margin: 6px 0 12px;
+}
+.safety-panel button[aria-pressed='true'] {
+  background: #243e36;
+  color: white;
+}
+.safety-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 10px 0;
+}
+.safety-sos {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  justify-self: center;
+  min-width: 200px;
+  min-height: 148px;
+  padding: 20px;
+  border-radius: 36px;
+  background: #b40e32;
+  color: white;
+  font-size: 36px;
+  font-weight: 800;
+  box-shadow: 0 0 0 7px #fff0f2;
+  margin: 12px;
+}
+.safety-sos small {
+  font-size: 13px;
+  font-weight: 550;
+}
+.safety-history {
+  border-left: 3px solid #27644d;
+  padding-left: 14px;
+  text-transform: capitalize;
+}
+.safety-panel :focus-visible,
+.safety-row :focus-visible {
+  outline: 3px solid #165cb7;
+  outline-offset: 3px;
+}
+.safety-panel button:disabled {
+  opacity: 0.55;
+}
+.safety-panel .leaflet-container {
+  height: clamp(240px, 42vh, 500px);
+  border-radius: 14px;
+  z-index: 0;
+}
+.safety-panel .leaflet-control-zoom a {
+  color: #222;
+}
+.safety-panel .sos-map-pin,
+.sos-map-pin {
+  background: #bb1038;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 5px #bb103830;
+}
+.last-fix .sos-map-pin,
+.sos-map-pin.stale {
+  background: #67511e;
+  border-radius: 4px;
+  box-shadow: 0 0 0 5px #db9a2840;
+}
+@media (max-width: 600px) {
+  .safety-row > * {
+    flex: 1 1 140px;
+  }
+  .safety-panel {
+    padding: 16px;
+  }
+  .safety-panel input {
+    font-size: 16px;
+  }
+}
