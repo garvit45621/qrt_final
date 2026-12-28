@@ -69,10 +69,13 @@ export function DispatchMap() {
     [msg, say] = useState('Loading alerts…');
   const previous = useRef<Map<string, string> | null>(null);
   const [notice, notify] = useState('');
+  const [assignments, setAssignments] = useState<any[]>([]);
+  const [now, setNow] = useState(Date.now());
   async function load() {
-    const [alerts, people] = await Promise.all([
+    const [alerts, people, response] = await Promise.all([
       staffRequest('/sos/active?all=true'),
       staffRequest('/assignments/responders'),
+      staffRequest('/assignments'),
     ]);
     const updates: string[] = [];
     const next = new Map<string, string>();
@@ -85,6 +88,7 @@ export function DispatchMap() {
     if (updates.length) notify(updates.join(' / '));
     set(alerts.alerts);
     roster(people.responders);
+    setAssignments(response.assignments);
   }
   useEffect(() => {
     const poll = () =>
@@ -93,7 +97,8 @@ export function DispatchMap() {
         .catch(() => say('Connection lost. Last received records may be outdated.'));
     void poll();
     const timer = setInterval(poll, 5000);
-    return () => clearInterval(timer);
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    return () => { clearInterval(timer); clearInterval(clock); };
   }, []);
   const closed = (r: any) => ['RESOLVED', 'CANCELLED'].includes(r.status);
   const visible = rows.filter(
@@ -108,10 +113,32 @@ export function DispatchMap() {
       [r.id, r.user_id, r.location_name, r.created_at].join(' ').toLowerCase().includes(query.toLowerCase()),
   );
   const current = visible.find((r) => r.id === id) || visible[0];
+  const selectedAssignment = assignments.find(a => a.emergency_id === current?.id && !['rejected', 'resolved'].includes(a.status));
+  const active = rows.filter(r => !closed(r));
+  const age = current?.updated ? Math.max(0, Math.floor((now - stamp(current.updated)) / 1000)) : null;
+  const locationState = age === null || age > 90 ? 'Offline' : age > 30 ? 'Stale' : 'Live';
   const distance = (u: any) =>
     fixed(u.position) && fixed(current) ? point(u.position).distanceTo(point(current)) : Infinity;
   const ranked = units.filter((u) => !u.busy).sort((a, b) => distance(a) - distance(b));
   const [feedback, report] = useState('');
+  const [agnes, setAgnes] = useState<any>(null);
+  const [agnesBusy, setAgnesBusy] = useState(false);
+  useEffect(() => setAgnes(null), [current?.id]);
+  async function getAgnes() {
+    if (!current) return;
+    setAgnesBusy(true);
+    try {
+      const result = await staffRequest('/agnes/rescue-plan', {
+        method: 'POST',
+        body: JSON.stringify({ sosId: current.id }),
+      });
+      setAgnes(result.plan);
+    } catch (error) {
+      report((error as Error).message);
+    } finally {
+      setAgnesBusy(false);
+    }
+  }
   async function send(path: string, body: object) {
     try {
       await staffRequest(path, { method: 'POST', body: JSON.stringify(body) });
@@ -122,9 +149,14 @@ export function DispatchMap() {
     }
   }
   return (
-    <section className="safety-panel">
-      <h2>Dispatch map</h2>
-      <p role="status">{notice}</p>
+    <section className="safety-panel security-operations">
+      <div className="security-heading"><div><h2>Live emergencies</h2><p>Choose an SOS to review and dispatch.</p></div><button onClick={() => void load()}>Refresh</button></div>
+      <div className="security-summary" aria-label="Emergency summary">
+        <p><strong>{active.length}</strong><span>Active SOS</span></p>
+        <p><strong>{active.filter(r => r.events.some((e: any) => e.action === 'critical')).length}</strong><span>Critical</span></p>
+        <p><strong>{units.filter(u => !u.busy).length}</strong><span>QRT available</span></p>
+      </div>
+      {notice && <p role="status">Update · {notice}</p>}
       <div className="safety-row">
         <input
           aria-label="Search alerts"
@@ -138,9 +170,7 @@ export function DispatchMap() {
           ))}
         </select>
       </div>
-      <p role="status">
-        {msg || visible.length + ' matching alerts · ' + ranked.length + ' available responders'}
-      </p>
+      <p role="status">{msg || `${visible.length} matching SOS alerts`}</p>
       <CampusMap
         items={[
           ...visible,
@@ -156,26 +186,30 @@ export function DispatchMap() {
           else pick(value);
         }}
       />
-      <div className="safety-row">
+      <div className="security-layout"><div><h3>Incident queue</h3><div className="security-queue">
         {visible.map((r) => (
           <button key={r.id} aria-pressed={current === r} onClick={() => pick(r.id)}>
-            {r.events.some((e: any) => e.action === 'critical') ? 'Critical · ' : ''}
-            {r.id} · {r.status} {stale(r) ? '· Last known' : ''}
+            <strong>{r.events.some((e: any) => e.action === 'critical') ? 'Critical · ' : ''}{r.user_name || 'Person'} · {r.id}</strong>
+            <span>{r.location_name || 'Location unavailable'} · {r.status}</span>
           </button>
         ))}
-      </div>
+        {!visible.length && <p>No SOS alerts match this filter.</p>}
+      </div></div>
       {current && !closed(current) && (
-        <div key={current.id}>
-          <strong>
-            {current.user_name} · {current.location_name}
-          </strong>
-          <p>
-            {current.user_id} · {new Date(current.created_at).toLocaleString()} · {current.status}
-          </p>
-          <p>
-            {current.latitude}, {current.longitude} · {stale(current) ? 'Last known' : 'Updated'}{' '}
-            {new Date(stamp(current.updated)).toLocaleString()}
-          </p>
+        <div key={current.id} className="security-detail"><h3>{current.user_name || 'Person'} · {current.id}</h3>
+          <p>{current.status} · {current.location_name || 'Location unavailable'}</p>
+          <p>{locationState} location · {age ?? 'Unknown'} seconds since update</p>
+          <p>{current.latitude}, {current.longitude} · Updated {new Date(stamp(current.updated)).toLocaleString()}</p>
+          <p>QRT · {selectedAssignment ? `${selectedAssignment.responder_id} · ${selectedAssignment.status.replace('_', ' ')}` : 'Not assigned'}</p>
+          <button type="button" disabled={agnesBusy} onClick={() => void getAgnes()}>
+            {agnesBusy ? 'Getting Agnes assistance…' : 'Get Agnes assistance'}
+          </button>
+          {agnes && <div role="status" className="safety-panel">
+            <strong>Agnes assistance for review</strong>
+            <p>{agnes.guidance}</p>
+            <p>{agnes.availableResponders.length} available QRT responders</p>
+            <p>{agnes.nearbyReports.length ? agnes.nearbyReports.map((h: any) => h.title).join(', ') : 'No open hazard reports at this named location.'}</p>
+          </div>}
           <div className="safety-row">
             {current.status === 'ACTIVE_DISPATCH' && (
               <button onClick={() => send('/sos/' + current.id + '/acknowledge', {})}>Acknowledge</button>
@@ -188,16 +222,12 @@ export function DispatchMap() {
             >
               Resolve SOS
             </button>
-            {!current.assigned_unit &&
-              ranked.map((u) => (
-                <button
-                  key={u.id}
-                  onClick={() => send('/assignments', { emergency_id: current.id, responder_id: u.id })}
-                >
-                  Assign {u.name} ·{' '}
-                  {isFinite(distance(u)) ? Math.round(distance(u)) + ' m straight-line' : 'GPS unavailable'}
-                </button>
-              ))}
+            {!selectedAssignment && ranked.length > 0 && <label>Assign QRT
+              <select aria-label="Available QRT responder" id="security-responder-select" defaultValue={ranked[0].id}>
+                {ranked.map(u => <option key={u.id} value={u.id}>{u.name}{isFinite(distance(u)) ? ` · ${Math.round(distance(u))} m straight-line` : ''}</option>)}
+              </select>
+              <button onClick={() => send('/assignments', { emergency_id: current.id, responder_id: (document.getElementById('security-responder-select') as HTMLSelectElement).value })}>Assign responder</button>
+            </label>}
           </div>
           <form
             onSubmit={(e) => {
@@ -218,13 +248,11 @@ export function DispatchMap() {
               <button>Save update</button>
             </div>
           </form>
-          {current.events.map((e: any, i: number) => (
-            <p key={i}>
-              {e.at} UTC · {e.action} {e.note}
-            </p>
-          ))}
+          <details><summary>Response history</summary>{current.events.map((e: any, i: number) => <p key={i}>{e.at} UTC · {e.action} {e.note}</p>)}</details>
         </div>
       )}
+      {current && closed(current) && <div className="security-detail"><h3>{current.id}</h3><p>{current.status}</p><p>Location access has ended.</p></div>}
+      </div>
       <p role="status">{feedback}</p>
     </section>
   );

@@ -1,4 +1,4 @@
-import {record} from '../services/sosTracking.js';
+import {record, sameCampus} from '../services/sosTracking.js';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,20 +63,13 @@ router.get('/status', (req, res) => {
 // POST /api/agnes/rescue-plan - Synthesize Agnes AI Tactical Rescue Plan
 router.post('/rescue-plan', authenticateStaff, allowRoles('officer'), async (req, res) => {
   try {
-    const { incident, darkSpots, qrtUnits } = req.body;
-    const targetIncident = incident || {
-      id: `SOS-${Date.now().toString().slice(-4)}`,
-      location_name: 'Campus Yelahanka Gate 2',
-      latitude: 13.1332,
-      longitude: 77.5670,
-      severity: 'critical',
-    };
-
-    const effectiveDarkSpots = (darkSpots && darkSpots.length > 0) ? darkSpots : getLiveDarkSpots();
-    const effectiveUnits = (qrtUnits && qrtUnits.length > 0) ? qrtUnits : DEFAULT_QRT_UNITS;
-
-    const plan = await generateAgnesRescuePlan(targetIncident, effectiveDarkSpots, effectiveUnits);
-    return res.json({ success: true, plan });
+    const incident = db.prepare("SELECT id, user_id, location_name, latitude, longitude, status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')").get(req.body.sosId);
+    if (!incident || !sameCampus(incident.user_id, req.staff.id)) return res.status(404).json({error:'Active SOS unavailable'});
+    const responders = db.prepare("SELECT id,name FROM users WHERE role='qrt' AND disabled=0 AND registration_pending=0").all()
+      .filter(user => sameCampus(user.id, req.staff.id));
+    const available = responders.filter(user => !db.prepare("SELECT 1 FROM qrt_assignments WHERE responder_id=? AND status NOT IN ('resolved','rejected')").get(user.id));
+    const hazards = db.prepare("SELECT title,location FROM dark_spots WHERE status!='Resolved' AND (campus IS NULL OR campus=(SELECT lower(trim(college_name)) FROM users WHERE id=?))").all(req.staff.id);
+    return res.json({success:true,plan:{availableResponders:available,nearbyReports:hazards.filter(h => h.location.toLowerCase()===incident.location_name.toLowerCase()),guidance:'Review the live GPS fix and responder availability. Confirm assignment in Security operations.'}});
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }

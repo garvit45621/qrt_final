@@ -51,7 +51,7 @@ const items: Partial<Record<NavTab, NavItem>> = {
 const roleTabs: Record<StaffRole, NavTab[]> = {
   student: [],
   qrt: ['qrt'],
-  officer: ['dispatch', 'agnes', 'community', 'darkspot', 'report', 'safewalk', 'analytics'],
+  officer: ['dispatch', 'report', 'community'],
   admin: ['admin', 'community', 'darkspot', 'analytics', 'privacy'],
   superadmin: ['adminhome', 'staff', 'analytics', 'privacy'],
 };
@@ -147,7 +147,7 @@ function Workspace() {
             {tab === 'adminhome' && <SystemAdminHome onOpenStaff={() => setTab('staff')}/>}
             {tab === 'report' && <IncidentReportWizard onComplete={() => setTab('dispatch')}/>}
             {tab === 'safewalk' && (user.role === 'officer' && !user.isDemo ? <section className="safety-panel"><h2>SafeWalk</h2><WalkingRoutes/></section> : <AgnesSafeWalkCard onTriggerSOS={() => setSosOpen(true)}/>)}
-            {tab === 'dispatch' && <SecurityDispatchDashboard demoMode={Boolean(user.isDemo)} onNavigateToAgnes={() => setTab('agnes')}/>}
+            {tab === 'dispatch' && <SecurityDispatchDashboard demoMode={Boolean(user.isDemo)}/>}
             {tab === 'agnes' && (user.role === 'officer' && !user.isDemo ? <div className="loading-surface"><h2>Agnes rescue planning</h2><p>No verified rescue planning session is available yet. Assigned emergencies and routes appear in Security operations.</p></div> : <AgnesPhysicalRescuePlanner/>)}
             {tab === 'admin' && <EstatesWorkspace/>}
             {tab === 'community' && <CommunityWatchFeed role={user.role}/>}
