@@ -134,6 +134,7 @@
   body { background: #f3f6f8; color: #142638; }
   h1, h2, h3, .font-serif-display { font-family: inherit; letter-spacing: -0.035em; }
   :focus-visible { outline: 3px solid #168b78; outline-offset: 3px; }
+  button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #168b78; outline-offset: 3px; box-shadow: 0 0 0 5px #ffffff; }
 }
 
 .gateway-page, .workspace-shell {

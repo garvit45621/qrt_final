@@ -659,8 +659,8 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 <h3 className="font-serif text-xl font-bold text-espresso-900">Dispatch QRT Responder</h3>
                 <p className="text-xs text-espresso-500 mt-0.5">Select active unit to calculate Help Origin telemetry</p>
               </div>
-              <button aria-label="Close assignment dialog" onClick={() => setAssignModal(false)} className="text-espresso-400 font-bold">
-                ✕
+              <button type="button" aria-label="Close assignment dialog" onClick={() => setAssignModal(false)} className="text-espresso-400 font-bold">
+                <span aria-hidden="true">✕</span>
               </button>
             </div>
 
@@ -696,8 +696,8 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   {t('dispatch.report_title', 'Official SOS Dispatch & Help Origin Audit Report')}
                 </h3>
               </div>
-              <button aria-label="Close report dialog" onClick={() => setReportModal(false)} className="text-espresso-400 font-bold">
-                ✕
+              <button type="button" aria-label="Close report dialog" onClick={() => setReportModal(false)} className="text-espresso-400 font-bold">
+                <span aria-hidden="true">✕</span>
               </button>
             </div>
 
