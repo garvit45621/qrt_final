@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, MapPin, Navigation, Radio, RefreshCw } from 'lucide-react';
-import { apiAcknowledgeSOS, apiFetchActiveSOSAlerts, apiResolveSOS, staffRequest } from '../../api/client';
+import { CheckCircle2, MapPin, Navigation, Radio, RefreshCw } from 'lucide-react';
+import { apiResolveSOS, staffRequest } from '../../api/client';
 import { useDialogFocus } from '../motion/useDialogFocus';
 const nextStatuses: Record<string, string[]> = { assigned: ['accepted', 'rejected'], accepted: ['en_route'], en_route: ['arrived'], arrived: ['resolved'] };
 const labels: Record<string, string> = { assigned: 'Assigned', accepted: 'Accepted', rejected: 'Rejected', en_route: 'En route', arrived: 'Arrived', resolved: 'Resolved' };
@@ -13,14 +13,11 @@ const sosStatusLabels: Record<string, string> = {
 };
 export function QRTResponderDashboard() {
   const [assignments, setAssignments] = useState<any[]>([]);
-  const [liveSosAlerts, setLiveSosAlerts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [livePopupSos, setLivePopupSos] = useState<any | null>(null);
-  const seenSosStatusRef = useRef<Map<string, string>>(new Map());
   const seenAssignmentStatusRef = useRef<Map<string, string>>(new Map());
-  const initialSosLoadRef = useRef(true);
   const initialAssignmentLoadRef = useRef(true);
   const livePopupPanel = useRef<HTMLDivElement>(null);
   useDialogFocus(!!livePopupSos, livePopupPanel, () => setLivePopupSos(null));
@@ -34,10 +31,25 @@ export function QRTResponderDashboard() {
       if (initialAssignmentLoadRef.current) {
         initialAssignmentLoadRef.current = false;
         list.forEach((a: any) => seenAssignmentStatusRef.current.set(a.id, `${a.status}:${a.sos_status || ''}`));
+        const activePending = list.find((a: any) => !a.sos_resolved && a.status === 'assigned');
+        if (activePending) {
+          setLivePopupSos({
+            id: activePending.emergency_id,
+            user_name: activePending.emergency?.user_name || 'Student',
+            user_id: activePending.emergency?.user_id || 'Assigned SOS',
+            location_name: activePending.emergency?.location_name,
+            latitude: activePending.emergency?.latitude,
+            longitude: activePending.emergency?.longitude,
+            help_origin_location: activePending.emergency?.help_origin_location || activePending.route?.waypoints?.[0]?.name || 'QRT Command Base',
+            transit_distance: activePending.emergency?.transit_distance || 'Dispatched to your unit',
+            status: activePending.sos_status || 'RESPONDER_ON_THE_WAY',
+            created_at: activePending.created_at,
+          });
+        }
       } else {
         const changed = list.find((a: any) => seenAssignmentStatusRef.current.get(a.id) !== `${a.status}:${a.sos_status || ''}`);
         list.forEach((a: any) => seenAssignmentStatusRef.current.set(a.id, `${a.status}:${a.sos_status || ''}`));
-        if (changed) {
+        if (changed && !changed.sos_resolved && changed.status !== 'resolved' && changed.status !== 'rejected') {
           setLivePopupSos({
             id: changed.emergency_id,
             user_name: changed.emergency?.user_name || 'Student',
@@ -47,7 +59,7 @@ export function QRTResponderDashboard() {
             longitude: changed.emergency?.longitude,
             help_origin_location: changed.emergency?.help_origin_location || changed.route?.waypoints?.[0]?.name || 'QRT Command Base',
             transit_distance: changed.emergency?.transit_distance || 'Dispatched to your unit',
-            status: changed.sos_status || (changed.status === 'resolved' ? 'RESOLVED' : 'RESPONDER_ON_THE_WAY'),
+            status: changed.sos_status || 'RESPONDER_ON_THE_WAY',
             created_at: changed.created_at,
           });
         }
@@ -56,39 +68,15 @@ export function QRTResponderDashboard() {
     catch (error) { setError(error instanceof Error ? error.message : 'Unable to load assignments'); }
     finally { setLoading(false); }
   };
-  const pollLiveSos = async () => {
-    const activeAlerts = await apiFetchActiveSOSAlerts();
-    if (!Array.isArray(activeAlerts)) return;
-    const unresolved = activeAlerts.filter((alert: any) => alert.status !== 'RESOLVED' && alert.status !== 'CANCELLED');
-    setLiveSosAlerts(unresolved);
-    if (initialSosLoadRef.current) {
-      initialSosLoadRef.current = false;
-      unresolved.forEach((alert: any) => seenSosStatusRef.current.set(alert.id, alert.status || 'ACTIVE_DISPATCH'));
-      return;
-    }
-    if (!unresolved.length) return;
-    const changed = unresolved.find((alert: any) => seenSosStatusRef.current.get(alert.id) !== (alert.status || 'ACTIVE_DISPATCH'));
-    unresolved.forEach((alert: any) => seenSosStatusRef.current.set(alert.id, alert.status || 'ACTIVE_DISPATCH'));
-    if (changed) {
-      setLivePopupSos(changed);
-    }
-  };
-  const acknowledgeLiveSos = async (id: string) => {
-    await apiAcknowledgeSOS(id);
-    setLivePopupSos(null);
-  };
   const resolveLiveSos = async (id: string) => {
     await apiResolveSOS(id);
-    setLiveSosAlerts((prev) => prev.filter((alert) => alert.id !== id));
     setLivePopupSos(null);
     void load();
   };
   useEffect(() => {
     void load();
-    void pollLiveSos();
     const assignmentTimer = setInterval(load, 3000);
-    const sosTimer = setInterval(pollLiveSos, 3000);
-    return () => { clearInterval(assignmentTimer); clearInterval(sosTimer); };
+    return () => clearInterval(assignmentTimer);
   }, []);
   const update = async (id: string, status: string) => {
     setPending(id);
@@ -96,33 +84,34 @@ export function QRTResponderDashboard() {
     catch (error) { setError(error instanceof Error ? error.message : 'Unable to update status'); }
     finally { setPending(null); }
   };
+  const unresolvedAssigned = assignments.filter((a) => !a.sos_resolved && a.status !== 'resolved' && a.status !== 'rejected');
   return <section className="qrt-workspace">
-    {liveSosAlerts.length > 0 && (
+    {unresolvedAssigned.length > 0 && (
       <div className="mb-6 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-lg font-bold text-espresso-900">
-            <Radio size={20} className="text-crimson-600 animate-pulse" /> Unresolved SOS alerts
+            <Radio size={20} className="text-crimson-600 animate-pulse" /> Dispatched unresolved SOS alerts
           </h2>
           <span className="text-xs font-semibold text-espresso-500">Awaiting resolution confirmation</span>
         </div>
-        {liveSosAlerts.map((alert) => (
-          <article key={alert.id} className="p-4 rounded-2xl bg-white border border-sand-300 shadow-warm-sm space-y-2">
+        {unresolvedAssigned.map((assignment) => (
+          <article key={`top-${assignment.id}`} className="p-4 rounded-2xl bg-white border border-sand-300 shadow-warm-sm space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-bold text-terracotta-600">{alert.id}</span>
-                <strong className="text-sm text-espresso-900">{alert.user_name || 'Student'} ({alert.user_id || 'Unknown'})</strong>
+                <span className="font-mono text-xs font-bold text-terracotta-600">{assignment.emergency_id}</span>
+                <strong className="text-sm text-espresso-900">{assignment.emergency?.user_name || 'Student'} ({assignment.emergency?.user_id || 'Assigned SOS'})</strong>
               </div>
-              <span className="text-xs text-espresso-500">{alert.created_at ? new Date(alert.created_at).toLocaleTimeString() : 'Just now'}</span>
+              <span className="text-xs text-espresso-500">{assignment.created_at ? new Date(assignment.created_at).toLocaleTimeString() : 'Just now'}</span>
             </div>
             <p className="text-xs text-espresso-700 flex items-center gap-1.5">
-              <MapPin size={14} className="text-crimson-500 shrink-0" /> {alert.location_name || `${alert.latitude}, ${alert.longitude}`}
+              <MapPin size={14} className="text-crimson-500 shrink-0" /> {assignment.emergency?.location_name || `${assignment.emergency?.latitude}, ${assignment.emergency?.longitude}`}
             </p>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2.5 py-1 rounded-full font-bold bg-sand-100 text-espresso-900 border border-sand-300">
-                Security Status: {sosStatusLabels[alert.status] || alert.status || 'ACTIVE_DISPATCH'}
+                Security Status: {sosStatusLabels[assignment.sos_status] || assignment.sos_status || 'RESPONDER_ON_THE_WAY'}
               </span>
-              <span className={`px-2.5 py-1 rounded-full font-bold ${alert.status === 'RESOLVED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-crimson-100 text-crimson-800 border border-crimson-200'}`}>
-                {alert.status === 'RESOLVED' ? 'Resolved' : 'Not Resolved · No App Confirmation'}
+              <span className="px-2.5 py-1 rounded-full font-bold bg-crimson-100 text-crimson-800 border border-crimson-200">
+                Not Resolved · No App Confirmation
               </span>
             </div>
           </article>
@@ -164,7 +153,6 @@ export function QRTResponderDashboard() {
               <h3 className="font-serif text-xl font-bold text-espresso-900">Active SOS Distress Signal - {livePopupSos.user_name || 'Student'}</h3>
               <p className="text-xs text-espresso-500">ID: {livePopupSos.user_id || 'Unknown'} · {livePopupSos.created_at ? new Date(livePopupSos.created_at).toLocaleTimeString() : 'Just now'}</p>
             </div>
-            <button aria-label="Dismiss live SOS pop-up" onClick={() => setLivePopupSos(null)} className="text-espresso-400 hover:text-espresso-900 font-bold">✕</button>
           </div>
           <div className="space-y-3 text-xs">
             <div className="p-3 rounded-2xl bg-crimson-50 border border-crimson-200 space-y-1">
@@ -186,14 +174,8 @@ export function QRTResponderDashboard() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <button onClick={() => acknowledgeLiveSos(livePopupSos.id)} className="px-4 py-3 bg-espresso-900 hover:bg-espresso-800 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-warm-md">
-              <Check className="w-4 h-4" /> Accept / Acknowledge
-            </button>
             <button onClick={() => resolveLiveSos(livePopupSos.id)} className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-warm-md">
               <CheckCircle2 className="w-4 h-4" /> Mark Resolved
-            </button>
-            <button onClick={() => setLivePopupSos(null)} className="px-4 py-3 bg-sand-100 hover:bg-sand-200 text-espresso-800 font-bold rounded-2xl text-xs transition-colors border border-sand-300">
-              Dismiss
             </button>
           </div>
         </div>

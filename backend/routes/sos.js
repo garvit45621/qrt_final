@@ -4,7 +4,7 @@ import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 import twilio from 'twilio';
 import { deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
-import { isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
+import { getWhatsAppGatewayStatus, getWhatsAppSubscribers, isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
 
 const router = express.Router();
 router.use((req, res, next) => {
@@ -32,8 +32,10 @@ function getTwilioClient() {
 }
 
 // Unified WhatsApp Dispatch (Priority 1: Unlimited Free Baileys Gateway; Fallback: Green API)
-async function sendGreenApiWhatsApp(messageBody, targetPhone) {
-  const effectiveTarget = targetPhone || process.env.GREENAPI_PHONE || '';
+export async function sendGreenApiWhatsApp(messageBody, targetPhone) {
+  const fallbackSubscriber = getWhatsAppSubscribers()[0]?.phone || '';
+  const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
+  const effectiveTarget = targetPhone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
   if (!effectiveTarget.replace(/[^0-9]/g, '')) {
     return { success: false, error: 'No recipient WhatsApp number configured.' };
   }
@@ -198,7 +200,9 @@ router.post('/trigger', async (req, res) => {
     );
 
     // --- EMERGENCY DISPATCH (PARALLEL FAST DISPATCH VIA GREEN API & TWILIO) ---
-    const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || '';
+    const fallbackSubscriber = getWhatsAppSubscribers()[0]?.phone || '';
+    const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
+    const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
     const agnesContext = req.body.agnes_context || '';
     const safeHavenLine = agnesPlan?.student_guidance?.action || 'Proceed towards nearest Solar Blue-Light Station';
     const routeScore = agnesPlan?.metrics?.route_safety_score || 96;
@@ -305,6 +309,10 @@ router.post('/:id/resolve', (req, res) => {
     const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ?");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
     try { db.prepare('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?').run(id); } catch {}
+    const sosRow = db.prepare('SELECT user_name, user_id, location_name, assigned_unit FROM sos_alerts WHERE id = ?').get(id);
+    void sendGreenApiWhatsApp(
+      `✅ *SURAKSHA SOS UPDATE: RESOLVED* ✅\n\n*SOS ID:* ${id}\n*Student:* ${sosRow?.user_name || 'Student'} (${sosRow?.user_id || 'N/A'})\n*Location:* ${sosRow?.location_name || 'Campus'}\n*Handled By:* ${sosRow?.assigned_unit || 'QRT Responder'}\n*Status:* RESOLVED`
+    );
     return res.json({ success: true, message: `SOS ${id} marked as RESOLVED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

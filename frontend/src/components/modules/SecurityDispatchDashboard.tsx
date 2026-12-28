@@ -3,7 +3,7 @@ import { useDialogFocus } from '../motion/useDialogFocus';
 import { Shield, AlertTriangle, Clock, MapPin, CheckCircle2, ChevronRight, UserPlus, Phone, Radio, Filter, ArrowUpRight, Navigation, FileText, Copy, Check, ExternalLink, RefreshCw, Trash2, LightbulbOff, Sparkles } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { staffRequest } from '../../api/client';
-import { apiTriggerSOS, apiFetchActiveSOSAlerts, apiAcknowledgeSOS, apiResolveSOS, apiClearAllSOS, reverseGeocodeLocation, calculateHaversineDistance, apiFetchIncidents, apiFetchDarkSpots } from '../../api/client';
+import { apiTriggerSOS, apiFetchActiveSOSAlerts, apiResolveSOS, apiClearAllSOS, reverseGeocodeLocation, calculateHaversineDistance, apiFetchIncidents, apiFetchDarkSpots } from '../../api/client';
 
 function formatLocalTimestamp(rawTime?: string): { timeStr: string; fullStr: string; elapsedStr: string } {
   const now = new Date();
@@ -295,22 +295,6 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     setLivePopupIncident(newRecord);
   };
 
-  const handleAcknowledgeSOS = async (id: string) => {
-    try {
-      await apiAcknowledgeSOS(id);
-    } catch (e) {}
-
-    setIncidents((prev) =>
-      prev.map((inc) => (inc.id === id ? { ...inc, lifecycle: 'ACKNOWLEDGED' } : inc))
-    );
-    if (selectedIncident && selectedIncident.id === id) {
-      setSelectedIncident((prev: any) => ({ ...prev, lifecycle: 'ACKNOWLEDGED' }));
-    }
-    if (livePopupIncident && livePopupIncident.id === id) {
-      setLivePopupIncident(null);
-    }
-  };
-
   const handleResolveSOS = async (id: string) => {
     try {
       await apiResolveSOS(id);
@@ -571,7 +555,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
               <div>
                 <label className="text-xs font-bold text-espresso-800 block mb-2">Update Lifecycle Stage</label>
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                  {['Under Review', 'Assigned', 'Response Initiated', 'In Investigation', 'Escalated', 'Resolved'].map(
+                  {['Under Review', 'Assigned', 'Response Initiated', 'In Investigation', 'Escalated'].map(
                     (stage) => (
                       <button
                         key={stage}
@@ -721,9 +705,6 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 <h3 className="font-serif text-xl font-bold text-espresso-900">{livePopupIncident.title}</h3>
                 <p className="text-xs text-espresso-500">{livePopupIncident.caller} · {livePopupIncident.time}</p>
               </div>
-              <button aria-label="Dismiss live SOS pop-up" onClick={() => setLivePopupIncident(null)} className="text-espresso-400 hover:text-espresso-900 font-bold">
-                ✕
-              </button>
             </div>
 
             <div className="space-y-3 text-xs">
@@ -750,12 +731,6 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
-                onClick={() => handleAcknowledgeSOS(livePopupIncident.id)}
-                className="px-4 py-3 bg-espresso-900 hover:bg-espresso-800 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-warm-md"
-              >
-                <Check className="w-4 h-4" /> Accept / Acknowledge
-              </button>
-              <button
                 onClick={() => {
                   setSelectedIncident(livePopupIncident);
                   setLivePopupIncident(null);
@@ -764,18 +739,6 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 className="flex-1 py-3 bg-terracotta-500 hover:bg-terracotta-600 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-2 shadow-warm-md"
               >
                 <UserPlus className="w-4 h-4" /> Dispatch QRT Unit
-              </button>
-              <button
-                onClick={() => handleResolveSOS(livePopupIncident.id)}
-                className="px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-warm-md"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Resolve
-              </button>
-              <button
-                onClick={() => setLivePopupIncident(null)}
-                className="px-4 py-3 bg-sand-100 hover:bg-sand-200 text-espresso-800 font-bold rounded-2xl text-xs transition-colors border border-sand-300"
-              >
-                Dismiss
               </button>
             </div>
           </div>

@@ -4,6 +4,7 @@ import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 import { deterministicPhysicalRescueSolver } from '../services/agnesService.js';
+import { sendGreenApiWhatsApp } from './sos.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS qrt_assignments (
   id TEXT PRIMARY KEY, emergency_id TEXT NOT NULL, responder_id TEXT NOT NULL,
@@ -65,6 +66,9 @@ router.post('/', allowRoles('officer'), (req, res) => {
   db.prepare('INSERT INTO qrt_assignments (id, emergency_id, responder_id, assigned_by, emergency_json, route_json, history_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, emergency_id, responder_id, req.staff.id, JSON.stringify(emergency), JSON.stringify(route), JSON.stringify(history));
   db.prepare("UPDATE sos_alerts SET assigned_unit = ?, status = 'RESPONDER_ON_THE_WAY' WHERE id = ?").run(responder_id, emergency_id);
   db.prepare("UPDATE incidents SET assigned_officer = ?, status = 'Assigned' WHERE id = ?").run(responder_id, emergency_id);
+  void sendGreenApiWhatsApp(
+    `🚓 *SURAKSHA SOS UPDATE: RESPONDER ON THE WAY* 🚓\n\n*SOS ID:* ${emergency_id}\n*Student:* ${emergency.user_name || 'Student'} (${emergency.user_id || 'N/A'})\n*Location:* ${emergency.location_name || 'Campus'}\n*Dispatched QRT:* ${responder_id}\n*Status:* RESPONDER_ON_THE_WAY`
+  );
   res.status(201).json({ assignment: present(db.prepare('SELECT * FROM qrt_assignments WHERE id = ?').get(id)) });
 });
 const transitions = { assigned: ['accepted', 'rejected'], accepted: ['en_route'], en_route: ['arrived'], arrived: ['resolved'], rejected: [], resolved: [] };
@@ -85,6 +89,10 @@ router.patch('/:id/status', allowRoles('qrt'), (req, res) => {
   if (status === 'resolved') {
     db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ?").run(row.emergency_id);
     db.prepare("UPDATE incidents SET status = 'Resolved', status_step = 5 WHERE id = ?").run(row.emergency_id);
+    const emergency = JSON.parse(row.emergency_json);
+    void sendGreenApiWhatsApp(
+      `✅ *SURAKSHA SOS UPDATE: RESOLVED* ✅\n\n*SOS ID:* ${row.emergency_id}\n*Student:* ${emergency.user_name || 'Student'} (${emergency.user_id || 'N/A'})\n*Location:* ${emergency.location_name || 'Campus'}\n*Handled By:* ${req.staff.id}\n*Status:* RESOLVED`
+    );
   }
   res.json({ assignment: present(db.prepare('SELECT * FROM qrt_assignments WHERE id = ?').get(row.id)) });
 });
