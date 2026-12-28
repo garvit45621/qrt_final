@@ -17,7 +17,8 @@ it('separates personnel and admin login', async () => {
 it('selects a role before showing the minimal registration form', async () => {
   vi.mocked(staffRequest).mockResolvedValue({message:'Account created.'});
   const {container}=render(<AccountPages mode="signup" onLogin={vi.fn()}/>);
-  expect(screen.getAllByRole('radio')).toHaveLength(4);
+  expect(screen.getAllByRole('radio')).toHaveLength(3);
+  expect(screen.queryByText('General User / Student')).toBeNull();
   expect(screen.queryByText('System Admin')).toBeNull();
   fireEvent.click(screen.getByRole('radio',{name:/QRT Responder/}));
   fireEvent.click(screen.getByRole('button',{name:'Continue'}));
@@ -29,4 +30,14 @@ it('selects a role before showing the minimal registration form', async () => {
   fireEvent.submit(container.querySelector('form')!);
   await waitFor(()=>expect(staffRequest).toHaveBeenCalled());
   expect(JSON.parse(vi.mocked(staffRequest).mock.calls[0][1]!.body as string)).toEqual({name:'Test User',email:'test@example.com',password:'password-for-test',role:'qrt'});
+});
+it('keeps student accounts for the mobile app and blocks the removed web portal', async () => {
+  const onLogin = vi.fn();
+  vi.mocked(apiLogin).mockResolvedValue({ success: true, user: { role: 'student', name: 'Student', id: 'student-1' } });
+  const { container } = render(<AccountPages mode="login" onLogin={onLogin} />);
+  fireEvent.change(screen.getByLabelText('Email or username'), { target: { value: 'student-1' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } });
+  fireEvent.submit(container.querySelector('form')!);
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Student web portal has been removed'));
+  expect(onLogin).not.toHaveBeenCalled();
 });

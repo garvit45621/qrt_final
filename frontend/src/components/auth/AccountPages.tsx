@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, UserRound, Radio, ShieldCheck, Building2, Eye, EyeOff, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Radio, ShieldCheck, Building2, Eye, EyeOff, Check } from 'lucide-react';
 import { apiLogin, staffRequest } from '../../api/client';
 import { UserRole } from '../modules/RoleSimulatorBar';
 import { SurakshaMark } from '../SurakshaMark';
 import { FeatureDestination } from './PortalGateway';
 import './AccountPages.css';
 const roles = [
-  { id: 'student', title: 'General User / Student', description: 'Get help and report safety concerns.', icon: UserRound },
   { id: 'qrt', title: 'QRT Responder', description: 'Respond to assigned emergencies.', icon: Radio },
   { id: 'officer', title: 'Security Officer', description: 'Coordinate alerts and campus response.', icon: ShieldCheck },
   { id: 'admin', title: 'Estates Admin', description: 'Manage infrastructure and prevention.', icon: Building2 },
@@ -41,6 +40,10 @@ export function AccountPages({ mode, onLogin }: Props) {
       } else {
         const data = await apiLogin(undefined, { id: values.identity.trim(), passkey: values.password }, mode === 'admin' ? 'admin' : 'personnel');
         if (!data.success) { setError(data.error); return; }
+        if (data.user.role === 'student') {
+          setError('The Student web portal has been removed. Use the Suraksha mobile app for student SOS and reporting.');
+          return;
+        }
         onLogin(data.user.role, data.user);
       }
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to connect. Please try again.'); }
