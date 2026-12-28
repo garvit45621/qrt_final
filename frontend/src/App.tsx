@@ -51,7 +51,7 @@ const items: Partial<Record<NavTab, NavItem>> = {
 const roleTabs: Record<StaffRole, NavTab[]> = {
   student: [],
   qrt: ['qrt'],
-  officer: ['dispatch', 'report', 'community'],
+  officer: ['dispatch', 'community'],
   admin: ['admin', 'community', 'darkspot', 'analytics', 'privacy'],
   superadmin: ['adminhome', 'staff', 'analytics', 'privacy'],
 };

@@ -14,6 +14,7 @@ import analyticsRoutes from './routes/analytics.js';
 import communityRoutes from './routes/community.js';
 import agnesRoutes from './routes/agnes.js';
 import whatsappRoutes from './routes/whatsapp.js';
+import contactsRoutes from './routes/contacts.js';
 import { initBaileysIfLinked } from './services/whatsappBaileysService.js';
 import trackingRoutes from './routes/tracking.js';
 import { attachTrackingSocket } from './services/sosTracking.js';
@@ -43,6 +44,7 @@ app.use('/api/posh', (req, res) => res.status(410).json({ error: 'This module ha
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/community', communityRoutes);
 app.use('/api/agnes', agnesRoutes);
+app.use('/api/contacts', contactsRoutes);
 app.use('/api/whatsapp', authenticateStaff, allowRoles('superadmin'), whatsappRoutes);
 
 // Health Check Endpoint

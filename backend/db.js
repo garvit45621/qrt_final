@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { initPostgresSchema, isPostgresConfigured } from './db/postgres.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -192,6 +193,22 @@ export function initDatabase() {
       connected_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // 10. Mobile Emergency Contacts Table
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS emergency_contacts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      relation TEXT NOT NULL DEFAULT 'Emergency Contact',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  if (isPostgresConfigured()) {
+    void initPostgresSchema().catch((err) => console.warn('[DB] Postgres init warning:', err.message));
+  }
 
   // Seed Initial Demo Users if Empty
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();

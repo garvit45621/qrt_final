@@ -6,6 +6,7 @@ import { demoMode } from '../security/demoData.js';
 import twilio from 'twilio';
 import { classifyAcousticDistressTelemetry, deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
 import { predictScreamFromWav } from '../services/screamDetectorService.js';
+import { isPostgresConfigured, queryPg } from '../db/postgres.js';
 import { getWhatsAppGatewayStatus, getWhatsAppSubscribers, isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
 import { stopTracking, record, sameCampus, notifyTracking } from '../services/sosTracking.js';
 
@@ -262,6 +263,12 @@ router.post('/trigger', async (req, res) => {
       directive,
     });
     try { db.prepare('UPDATE sos_alerts SET acoustic_triage = ? WHERE id = ?').run(triagePayload, alertRecord.id); } catch {}
+    if (isPostgresConfigured()) {
+      void queryPg(
+        'INSERT INTO sos_alerts (id, user_id, user_name, latitude, longitude, location_name, help_origin_location, help_origin_lat, help_origin_lng, transit_distance, status, assigned_unit, eta_seconds, acoustic_triage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING',
+        [alertRecord.id, alertRecord.user_id, alertRecord.user_name, alertRecord.latitude, alertRecord.longitude, alertRecord.location_name, alertRecord.help_origin_location, alertRecord.help_origin_lat, alertRecord.help_origin_lng, alertRecord.transit_distance, alertRecord.status, alertRecord.assigned_unit, alertRecord.eta_seconds, triagePayload, alertRecord.created_at]
+      ).catch(() => {});
+    }
     const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}${agnesContext ? `\n*Acoustic triage:* ${agnesContext}` : ''}${hasGps ? `\n*GPS Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}` : ''}\n*Status:* Awaiting security acknowledgement`;
     // Fire Green API & Twilio dispatches in parallel for instant sub-second response
     const greenApiPromise = sendGreenApiWhatsApp(waBody, recipientPhone);
@@ -364,7 +371,11 @@ router.post('/:id/resolve', (req, res) => {
   try {
     const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
-    try { db.prepare('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?').run(id); } catch {}
+    try { db.prepare("UPDATE qrt_assignments SET status = 'resolved', updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ? AND status NOT IN ('resolved', 'rejected')").run(id); } catch {}
+    if (isPostgresConfigured()) {
+      void queryPg("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ?", [id]).catch(() => {});
+      void queryPg("UPDATE qrt_assignments SET status = 'resolved', updated_at = NOW() WHERE emergency_id = ? AND status NOT IN ('resolved', 'rejected')", [id]).catch(() => {});
+    }
     void sendGreenApiWhatsApp('Suraksha SOS '+id+' resolved.');
     stopTracking(id,req.staff.id);
     return res.json({ success: true, message: `SOS ${id} marked as RESOLVED.` });
@@ -379,7 +390,8 @@ router.post('/:id/cancel', (req, res) => {
   try {
     const stmt = db.prepare("UPDATE sos_alerts SET status = 'CANCELLED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
-    stopTracking(id,req.staff?.id || id);
+    try { db.prepare("UPDATE qrt_assignments SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ? AND status NOT IN ('resolved', 'rejected')").run(id); } catch {}
+    stopTracking(id, req.staff?.id || id);
     return res.json({ success: true, message: `SOS ${id} cancelled.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

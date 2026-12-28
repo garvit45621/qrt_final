@@ -1,6 +1,16 @@
+.safety-panel .sos-map-pin.unit,
 .sos-map-pin.unit {
   background: #165cb7;
-  border-radius: 2px;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 4px #165cb730;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 .safety-panel {
   display: grid;

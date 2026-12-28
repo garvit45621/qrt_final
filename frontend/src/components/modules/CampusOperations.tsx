@@ -3,14 +3,43 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { openTrackingSocket, staffRequest } from '../../api/client';
 
+function parseTriage(raw: any): { level: string; score: number; directive: string } | null {
+  if (!raw) return null;
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try {
+      const p = JSON.parse(raw);
+      return { level: p.threat_level || 'HIGH', score: Number(p.ai_score) || 82, directive: p.directive || '' };
+    } catch {}
+  }
+  const str = String(raw);
+  const level = str.includes('CODE_RED_CRITICAL') ? 'CODE_RED_CRITICAL' : str.includes('HIGH') ? 'HIGH' : str.includes('LOW') ? 'LOW' : 'ELEVATED';
+  return { level, score: level === 'CODE_RED_CRITICAL' ? 96 : level === 'HIGH' ? 82 : level === 'LOW' ? 40 : 64, directive: str.replace(/^[A-Z_]+\s*—\s*/, '') };
+}
+
 const stamp = (s: string) => Date.parse(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
 const fixed = (p: any) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude);
 const point = (p: any) => L.latLng(p.latitude, p.longitude);
 const stale = (p: any) => p.updated && Date.now() - stamp(p.updated) > 30000;
-export function CampusMap({ items, select, selectedId }: { items: any[]; select: (id: string) => void; selectedId?: string }) {
+export function CampusMap({
+  items,
+  select,
+  selectedId,
+  onAssignUnit,
+  canAssign,
+}: {
+  items: any[];
+  select: (id: string) => void;
+  selectedId?: string;
+  onAssignUnit?: (unitId: string) => void;
+  canAssign?: boolean;
+}) {
   const div = useRef<HTMLDivElement>(null),
     map = useRef<L.Map | null>(null);
   const markers = useRef<Map<string, L.Marker>>(new Map());
+  const assignRef = useRef(onAssignUnit);
+  assignRef.current = onAssignUnit;
+  const canAssignRef = useRef(canAssign);
+  canAssignRef.current = canAssign;
   const [error, warn] = useState(false);
   const pins = items.filter(fixed);
   useEffect(() => {
@@ -35,27 +64,64 @@ export function CampusMap({ items, select, selectedId }: { items: any[]; select:
     const seen = new Set<string>();
     for (const p of pins) {
       seen.add(p.id);
-      const name = (p.title || p.user_name || p.id) + (stale(p) ? ' · Last known' : '');
+      const name = p.title || p.user_name || p.id;
       const label = document.createElement('span');
       label.textContent = name;
       const old = markers.current.get(p.id);
+      const iconOpts = p.unit
+        ? {
+            className: 'sos-map-pin unit',
+            html: String(p.id).replace('QRT-UNIT-', 'Q'),
+            iconSize: [28, 22] as [number, number],
+          }
+        : {
+            className: 'sos-map-pin' + (stale(p) ? ' stale' : ''),
+            iconSize: [21, 21] as [number, number],
+          };
+      const buildUnitPopup = (unit: any) => {
+        const box = document.createElement('div');
+        box.style.minWidth = '170px';
+        box.style.fontFamily = 'inherit';
+        const title = document.createElement('strong');
+        title.textContent = `${unit.title || unit.id} (${unit.id})`;
+        title.style.display = 'block';
+        title.style.fontSize = '12px';
+        title.style.marginBottom = '4px';
+        const state = document.createElement('div');
+        state.textContent = unit.busy ? 'Status: Busy' : 'Status: Available';
+        state.style.fontSize = '11px';
+        state.style.marginBottom = '6px';
+        box.append(title, state);
+        if (!unit.busy) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Assign';
+          btn.style.cssText = 'width:100%;padding:6px 10px;border:none;border-radius:8px;background:#e05a2b;color:#fff;font-weight:700;font-size:12px;cursor:pointer;';
+          btn.onclick = (ev) => {
+            ev.stopPropagation();
+            assignRef.current?.(unit.id);
+            map.current?.closePopup();
+          };
+          box.append(btn);
+        }
+        return box;
+      };
       if (old) {
         old.setLatLng(point(p));
         old.setTooltipContent(label);
-        old.setIcon(L.divIcon({ className: 'sos-map-pin' + (stale(p) ? ' stale' : p.unit ? ' unit' : ''), iconSize: [21, 21] }));
+        old.setIcon(L.divIcon(iconOpts));
+        if (p.unit && !old.isPopupOpen()) old.setPopupContent(buildUnitPopup(p));
         continue;
       }
       const marker = L.marker(point(p), {
         title: name,
         alt: name,
-        icon: L.divIcon({
-          className: 'sos-map-pin' + (stale(p) ? ' stale' : p.unit ? ' unit' : ''),
-          iconSize: [21, 21],
-        }),
+        icon: L.divIcon(iconOpts),
       })
         .bindTooltip(label)
         .on('click', () => select(p.id))
         .addTo(map.current);
+      if (p.unit) marker.bindPopup(buildUnitPopup(p));
       markers.current.set(p.id, marker);
     }
     for (const [key, marker] of markers.current) if (!seen.has(key)) { marker.remove(); markers.current.delete(key); }
@@ -81,6 +147,12 @@ export function DispatchMap() {
     [filter, choose] = useState('Active'),
     [msg, say] = useState('Loading alerts…');
   const previous = useRef<Map<string, string> | null>(null);
+  const seenPopupIds = useRef<Set<string>>(new Set());
+  const initialPopupLoad = useRef(true);
+  const [livePopupSos, setLivePopupSos] = useState<any | null>(null);
+  const [popupResponderId, setPopupResponderId] = useState('');
+  const [selectedResponderId, setSelectedResponderId] = useState('');
+  const [clickedUnit, setClickedUnit] = useState<any | null>(null);
   const [notice, notify] = useState('');
   const [assignments, setAssignments] = useState<any[]>([]);
   const [now, setNow] = useState(Date.now());
@@ -102,6 +174,20 @@ export function DispatchMap() {
     set(alerts.alerts);
     roster(people.responders);
     setAssignments(response.assignments);
+    const activeList = (alerts.alerts || []).filter((r: any) => !['RESOLVED', 'CANCELLED'].includes(r.status));
+    if (initialPopupLoad.current) {
+      initialPopupLoad.current = false;
+      activeList.forEach((r: any) => seenPopupIds.current.add(r.id));
+    } else {
+      const unseen = activeList.find((r: any) => !seenPopupIds.current.has(r.id));
+      activeList.forEach((r: any) => seenPopupIds.current.add(r.id));
+      if (unseen) {
+        pick(unseen.id);
+        setLivePopupSos(unseen);
+        const firstAvail = (people.responders || []).find((u: any) => !u.busy);
+        setPopupResponderId(firstAvail?.id || '');
+      }
+    }
   }
   useEffect(() => {
     const poll = () =>
@@ -199,20 +285,75 @@ export function DispatchMap() {
       <p role="status">{msg || `${visible.length} matching SOS alerts`}</p>
       <CampusMap
         selectedId={current?.id}
+        canAssign={Boolean(current && !closed(current) && !selectedAssignment)}
+        onAssignUnit={(unitId) => {
+          const targetSos =
+            (current && !closed(current) && !selectedAssignment ? current : null) ||
+            active.find((r) => !assignments.some((a) => a.emergency_id === r.id && !['rejected', 'resolved'].includes(a.status)));
+          if (targetSos) {
+            void send('/assignments', { emergency_id: targetSos.id, responder_id: unitId });
+          } else {
+            report('No unassigned active SOS to dispatch.');
+          }
+        }}
         items={[
-          ...visible,
-          ...(visible.some((r) => !closed(r))
-            ? units
-                .filter((u) => fixed(u.position))
-                .map((u) => ({ ...u.position, id: u.id, title: u.name, unit: true }))
-            : []),
+          ...(current && !closed(current) ? [current] : []),
+          ...units
+            .filter((u) => fixed(u.position))
+            .map((u) => ({ ...u.position, id: u.id, title: u.name, busy: u.busy, unit: true })),
         ]}
         select={(value) => {
           const unit = units.find((u) => u.id === value);
-          if (unit) report(unit.name + (unit.busy ? ' · Assigned' : ' · Available'));
-          else pick(value);
+          if (unit) {
+            setClickedUnit(unit);
+            setSelectedResponderId(unit.id);
+            setPopupResponderId(unit.id);
+            report(`Selected on map: ${unit.name} (${unit.id})${unit.busy ? ' · Assigned' : ' · Available'}`);
+          } else {
+            pick(value);
+          }
         }}
       />
+      {units.length > 0 && (
+        <div className="safety-row" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+          {units.map((u) => (
+            <button
+              key={u.id}
+              type="button"
+              onClick={() => {
+                setClickedUnit(u);
+                setSelectedResponderId(u.id);
+                setPopupResponderId(u.id);
+                report(`Selected QRT: ${u.name} (${u.id})${u.busy ? ' · Busy' : ' · Available'}`);
+              }}
+              style={{
+                padding: '0.35rem 0.65rem',
+                borderRadius: '999px',
+                border: selectedResponderId === u.id ? '2px solid #165cb7' : '1px solid #d6c8b8',
+                background: u.busy ? '#f5ede2' : '#eef5ff',
+                color: '#1f1b16',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {u.id} · {u.busy ? 'Busy' : 'Available'}
+            </button>
+          ))}
+        </div>
+      )}
+      {clickedUnit && current && !closed(current) && !selectedAssignment && (
+        <div className="safety-row" style={{ marginTop: '0.5rem' }}>
+          <span>Selected QRT: <strong>{clickedUnit.name}</strong> ({clickedUnit.id})</span>
+          <button
+            type="button"
+            disabled={clickedUnit.busy}
+            onClick={() => void send('/assignments', { emergency_id: current.id, responder_id: clickedUnit.id })}
+          >
+            {clickedUnit.busy ? 'QRT Busy' : `Dispatch ${clickedUnit.id} to ${current.id}`}
+          </button>
+        </div>
+      )}
       <div className="security-layout"><div><h3>Incident queue</h3><div className="security-queue">
         {visible.map((r) => (
           <button key={r.id} aria-pressed={current === r} onClick={() => pick(r.id)}>
@@ -250,10 +391,15 @@ export function DispatchMap() {
               Resolve SOS
             </button>
             {!selectedAssignment && ranked.length > 0 && <label>Assign QRT
-              <select aria-label="Available QRT responder" id="security-responder-select" defaultValue={ranked[0].id}>
+              <select
+                aria-label="Available QRT responder"
+                id="security-responder-select"
+                value={ranked.some(u => u.id === selectedResponderId) ? selectedResponderId : ranked[0].id}
+                onChange={(e) => setSelectedResponderId(e.target.value)}
+              >
                 {ranked.map(u => <option key={u.id} value={u.id}>{u.name}{isFinite(distance(u)) ? ` · ${Math.round(distance(u))} m straight-line` : ''}</option>)}
               </select>
-              <button onClick={() => send('/assignments', { emergency_id: current.id, responder_id: (document.getElementById('security-responder-select') as HTMLSelectElement).value })}>Assign responder</button>
+              <button onClick={() => send('/assignments', { emergency_id: current.id, responder_id: ranked.some(u => u.id === selectedResponderId) ? selectedResponderId : ranked[0].id })}>Assign responder</button>
             </label>}
           </div>
           <form
@@ -281,6 +427,80 @@ export function DispatchMap() {
       {current && closed(current) && <div className="security-detail"><h3>{current.id}</h3><p>{current.status}</p><p>Location access has ended.</p></div>}
       </div>
       <p role="status">{feedback}</p>
+      {livePopupSos && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/70 backdrop-blur-sm">
+          <div role="dialog" aria-modal="true" aria-label="Live SOS Distress Alert" className="workspace-dialog bg-white rounded-3xl max-w-lg w-full p-6 border-2 border-crimson-500 shadow-warm-lg space-y-4">
+            <div className="space-y-1 border-b border-sand-200 pb-3">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-crimson-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                Live SOS Pop-up
+              </span>
+              <h3 className="font-serif text-xl font-bold text-espresso-900">
+                {livePopupSos.user_name || 'Student'} · {livePopupSos.id}
+              </h3>
+              <p className="text-xs text-espresso-500">ID: {livePopupSos.user_id || 'Unknown'} · {livePopupSos.status}</p>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-2xl bg-crimson-50 border border-crimson-200 space-y-1">
+                <span className="text-[11px] font-bold uppercase text-crimson-700">Distress Target Location</span>
+                <p className="font-semibold text-espresso-900">{livePopupSos.location_name || 'Location unavailable'}</p>
+                {fixed(livePopupSos) && (
+                  <p className="font-mono text-[11px] text-crimson-800">
+                    Exact GPS: {Number(livePopupSos.latitude).toFixed(6)}, {Number(livePopupSos.longitude).toFixed(6)}{' '}
+                    <a href={`https://maps.google.com/?q=${livePopupSos.latitude},${livePopupSos.longitude}`} target="_blank" rel="noreferrer" className="underline font-bold">
+                      (Open Map)
+                    </a>
+                  </p>
+                )}
+              </div>
+              {(() => {
+                const triage = parseTriage(livePopupSos.acoustic_triage);
+                if (!triage) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-espresso-900 text-sand-100 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-terracotta-300 uppercase tracking-wider">Agnes AI Triage</span>
+                      <span className="px-2 py-0.5 rounded-full bg-crimson-600 text-white font-bold text-[10px]">
+                        {triage.level} · {triage.score}/100
+                      </span>
+                    </div>
+                    <p className="text-sand-200">{triage.directive}</p>
+                  </div>
+                );
+              })()}
+              {ranked.length > 0 ? (
+                <div className="space-y-2 pt-1">
+                  <label className="block font-bold text-espresso-900">
+                    Select QRT Responder
+                    <select
+                      className="mt-1 w-full p-2.5 border border-sand-300 rounded-xl bg-white"
+                      value={popupResponderId || ranked[0].id}
+                      onChange={(e) => setPopupResponderId(e.target.value)}
+                    >
+                      {ranked.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await send('/assignments', { emergency_id: livePopupSos.id, responder_id: popupResponderId || ranked[0].id });
+                      setLivePopupSos(null);
+                    }}
+                    className="w-full py-3 bg-terracotta-500 hover:bg-terracotta-600 text-white font-bold rounded-2xl text-xs transition-colors shadow-warm-md"
+                  >
+                    Dispatch QRT Unit
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs font-semibold text-crimson-700">No available QRT responders right now.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

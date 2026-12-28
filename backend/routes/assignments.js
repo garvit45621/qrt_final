@@ -4,6 +4,7 @@ import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 import { sendGreenApiWhatsApp } from './sos.js';
+import { isPostgresConfigured, queryPg } from '../db/postgres.js';
 import { stopTracking, notifyTracking, record, sameCampus, campus } from '../services/sosTracking.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS qrt_assignments (
@@ -14,6 +15,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS qrt_assignments (
 )`);
 const router = express.Router();
 router.use(authenticateStaff, allowRoles('officer', 'qrt'));
+const DEFAULT_BMSIT_QRT_POSITIONS = new Map([
+  ['QRT-UNIT-01', { latitude: 13.1318, longitude: 77.5662 }],
+  ['QRT-UNIT-02', { latitude: 13.1346, longitude: 77.5682 }],
+  ['QRT-UNIT-03', { latitude: 13.1335, longitude: 77.5674 }],
+  ['QRT-UNIT-04', { latitude: 13.1352, longitude: 77.5691 }],
+  ['QRT-UNIT-05', { latitude: 13.1324, longitude: 77.5688 }],
+  ['QRT-UNIT-06', { latitude: 13.1329, longitude: 77.5659 }],
+  ['QRT-UNIT-07', { latitude: 13.1341, longitude: 77.5665 }],
+  ['QRT-UNIT-08', { latitude: 13.1358, longitude: 77.5677 }],
+]);
 const positions = new Map();
 router.put('/position', allowRoles('qrt'), (req, res) => {
   const { latitude, longitude, consent } = req.body;
@@ -52,10 +63,6 @@ const present = (row) => {
 router.get('/responders', allowRoles('officer'), (req, res) => {
   if (demoMode(req)) return res.json({ responders: [] });
   for (const [id, p] of positions) if (Date.now() - p.at > 90000) positions.delete(id);
-  const active = db
-    .prepare("SELECT user_id FROM sos_alerts WHERE demo_only=0 AND status NOT IN ('RESOLVED','CANCELLED')")
-    .all()
-    .some((a) => sameCampus(a.user_id, req.staff.id));
   res.json({
     responders: db
       .prepare(
@@ -65,7 +72,7 @@ router.get('/responders', allowRoles('officer'), (req, res) => {
       .filter((u) => sameCampus(u.id, req.staff.id))
       .map((u) => ({
         ...u,
-        position: active ? positions.get(u.id) : undefined,
+        position: positions.get(u.id) || DEFAULT_BMSIT_QRT_POSITIONS.get(u.id),
         busy: !!db
           .prepare(
             "SELECT 1 FROM qrt_assignments WHERE responder_id=? AND status NOT IN ('resolved','rejected')",
@@ -161,10 +168,17 @@ router.post('/', allowRoles('officer'), (req, res) => {
     JSON.stringify(route),
     JSON.stringify(history),
   );
-  db.prepare("UPDATE sos_alerts SET assigned_unit = ?, status = 'ACKNOWLEDGED' WHERE id = ?").run(
+  db.prepare("UPDATE sos_alerts SET assigned_unit = ?, status = 'RESPONDER_ON_THE_WAY' WHERE id = ?").run(
     responder_id,
     emergency_id,
   );
+  if (isPostgresConfigured()) {
+    void queryPg(
+      'INSERT INTO qrt_assignments (id, emergency_id, responder_id, assigned_by, emergency_json, route_json, history_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING',
+      [id, emergency_id, responder_id, req.staff.id, JSON.stringify(emergency), JSON.stringify(route), JSON.stringify(history)]
+    ).catch(() => {});
+    void queryPg("UPDATE sos_alerts SET assigned_unit = ?, status = 'RESPONDER_ON_THE_WAY' WHERE id = ?", [responder_id, emergency_id]).catch(() => {});
+  }
   db.prepare("UPDATE incidents SET assigned_officer = ?, status = 'Assigned' WHERE id = ?").run(
     responder_id,
     emergency_id,

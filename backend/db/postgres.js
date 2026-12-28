@@ -1,0 +1,184 @@
+import pg from 'pg';
+
+const { Pool } = pg;
+
+let pool = null;
+
+export function isPostgresConfigured() {
+  return Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim());
+}
+
+export function getPgPool() {
+  if (!isPostgresConfigured()) return null;
+  if (!pool) {
+    const url = process.env.DATABASE_URL.trim();
+    const isLocal = url.includes('localhost') || url.includes('127.0.0.1');
+    pool = new Pool({
+      connectionString: url,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+    });
+  }
+  return pool;
+}
+
+/** Convert `?` placeholders to PostgreSQL `$1, $2, ...` and run query. */
+export async function queryPg(sql, params = []) {
+  const p = getPgPool();
+  if (!p) throw new Error('DATABASE_URL is not configured');
+  let index = 0;
+  const pgSql = sql.replace(/\?/g, () => `$${++index}`);
+  return p.query(pgSql, params);
+}
+
+export async function initPostgresSchema() {
+  const p = getPgPool();
+  if (!p) return false;
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      passkey TEXT NOT NULL,
+      disabled INTEGER NOT NULL DEFAULT 0,
+      college_name TEXT,
+      mobile TEXT,
+      email TEXT,
+      registration_pending INTEGER NOT NULL DEFAULT 0,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS sos_alerts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      latitude DOUBLE PRECISION,
+      longitude DOUBLE PRECISION,
+      location_name TEXT NOT NULL,
+      help_origin_location TEXT,
+      help_origin_lat DOUBLE PRECISION,
+      help_origin_lng DOUBLE PRECISION,
+      transit_distance TEXT,
+      status TEXT NOT NULL,
+      assigned_unit TEXT,
+      eta_seconds INTEGER,
+      acoustic_triage TEXT,
+      demo_only INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS sos_locations (
+      id SERIAL PRIMARY KEY,
+      sos_id TEXT NOT NULL,
+      user_id TEXT,
+      latitude DOUBLE PRECISION NOT NULL,
+      longitude DOUBLE PRECISION NOT NULL,
+      accuracy DOUBLE PRECISION,
+      received_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    ALTER TABLE sos_locations ADD COLUMN IF NOT EXISTS user_id TEXT;
+
+    CREATE TABLE IF NOT EXISTS qrt_assignments (
+      id TEXT PRIMARY KEY,
+      emergency_id TEXT NOT NULL,
+      responder_id TEXT NOT NULL,
+      assigned_by TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'assigned',
+      emergency_json TEXT NOT NULL,
+      route_json TEXT NOT NULL,
+      history_json TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS incidents (
+      id TEXT PRIMARY KEY,
+      category TEXT NOT NULL,
+      location TEXT NOT NULL,
+      help_origin_location TEXT,
+      help_origin_lat DOUBLE PRECISION,
+      help_origin_lng DOUBLE PRECISION,
+      transit_distance TEXT,
+      description TEXT NOT NULL,
+      date_reported TEXT NOT NULL,
+      status TEXT NOT NULL,
+      status_step INTEGER NOT NULL,
+      sla_remaining TEXT NOT NULL,
+      assigned_officer TEXT NOT NULL,
+      committee TEXT NOT NULL,
+      timeline TEXT NOT NULL,
+      campus TEXT,
+      reporter TEXT,
+      severity TEXT DEFAULT 'Unrated',
+      demo_only INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS dark_spots (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      location TEXT NOT NULL,
+      lumens INTEGER NOT NULL,
+      severity TEXT NOT NULL,
+      status TEXT NOT NULL,
+      description TEXT NOT NULL,
+      campus TEXT,
+      latitude DOUBLE PRECISION,
+      longitude DOUBLE PRECISION,
+      demo_only INTEGER NOT NULL DEFAULT 0,
+      reported_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS community_watch (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      location TEXT NOT NULL,
+      latitude DOUBLE PRECISION,
+      longitude DOUBLE PRECISION,
+      upvotes_count INTEGER DEFAULT 1,
+      upvoted_by_users TEXT DEFAULT '[]',
+      severity TEXT NOT NULL,
+      status TEXT NOT NULL,
+      reported_by_role TEXT NOT NULL,
+      verification_update TEXT,
+      demo_only INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS safety_metrics (
+      id TEXT PRIMARY KEY,
+      campus_index INTEGER NOT NULL,
+      active_qrt_units INTEGER NOT NULL,
+      posh_compliance INTEGER NOT NULL,
+      avg_sla_minutes INTEGER NOT NULL,
+      demo_only INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS wa_subscribers (
+      phone TEXT PRIMARY KEY,
+      student_name TEXT,
+      student_id TEXT,
+      connected_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS wa_auth_store (
+      id TEXT PRIMARY KEY,
+      data TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS emergency_contacts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      relation TEXT NOT NULL DEFAULT 'Emergency Contact',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+
+  console.log('[DB] PostgreSQL schema verified.');
+  return true;
+}

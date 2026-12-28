@@ -10,6 +10,21 @@ const roles = [
   { id: 'officer', title: 'Security Officer', description: 'Coordinate alerts and campus response.', icon: ShieldCheck },
   { id: 'admin', title: 'Estates Admin', description: 'Manage infrastructure and prevention.', icon: Building2 },
 ];
+const demoAccounts = [
+  { role: 'officer', label: 'Security Officer', id: 'QRT-ALPHA-04', passkey: 'badge123', scope: 'personnel' as const },
+  { role: 'admin', label: 'Estates Admin', id: 'ADM-ESTATES-09', passkey: 'admin123', scope: 'personnel' as const },
+  { role: 'superadmin', label: 'System Admin', id: 'SUPER-GOV-01', passkey: 'super123', scope: 'admin' as const },
+];
+const qrtDemoIds = [
+  'QRT-UNIT-01',
+  'QRT-UNIT-02',
+  'QRT-UNIT-03',
+  'QRT-UNIT-04',
+  'QRT-UNIT-05',
+  'QRT-UNIT-06',
+  'QRT-UNIT-07',
+  'QRT-UNIT-08',
+];
 interface Props { mode: 'login' | 'admin' | 'signup' | 'recovery'; onLogin: (role: UserRole, details: { name: string; id: string; isDemo?: boolean }, destination?: FeatureDestination) => void; }
 export function AccountPages({ mode, onLogin }: Props) {
   const [role, setRole] = useState('');
@@ -19,10 +34,22 @@ export function AccountPages({ mode, onLogin }: Props) {
   const [message, setMessage] = useState('');
   const [complete, setComplete] = useState(false);
   const [show, setShow] = useState(false);
+  const [selectedQrtId, setSelectedQrtId] = useState('QRT-UNIT-02');
   const [requestId, setRequestId] = useState('');
   const [values, setValues] = useState({ name: '', identity: '', password: '', confirm: '', mobile: '', code: '' });
   const signup = mode === 'signup', recovery = mode === 'recovery';
   const chosen = roles.find(item => item.id === role);
+  const directDemoLogin = async (account: (typeof demoAccounts)[number]) => {
+    if (busy) return;
+    setError(''); setMessage('');
+    setBusy(true);
+    try {
+      const data = await apiLogin(undefined, { id: account.id, passkey: account.passkey }, account.scope);
+      if (!data.success) { setError(data.error); return; }
+      onLogin(data.user.role, data.user);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to connect. Please try again.'); }
+    finally { setBusy(false); }
+  };
   const input = (key: keyof typeof values, label: string, type = 'text', autoComplete?: string) => <label className="sa-field" key={key}><span>{label}</span><input name={key} type={type} autoComplete={autoComplete} required disabled={busy} value={values[key]} maxLength={key === 'password' || key === 'confirm' ? 512 : 254} minLength={signup && (key === 'password' || key === 'confirm') ? 12 : undefined} onChange={event => setValues(current => ({ ...current, [key]: event.target.value }))}/></label>;
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setError('');
@@ -55,6 +82,23 @@ export function AccountPages({ mode, onLogin }: Props) {
       <a className="sa-brand" href="/" aria-label="Suraksha home"><SurakshaMark size={39}/><span>Suraksha</span></a>
       <header className="sa-heading"><h1>{signup ? 'Create Account' : recovery ? 'Reset password' : mode === 'admin' ? 'Admin sign in' : 'Welcome back'}</h1><p>{signup ? 'A safer campus starts with you.' : recovery ? 'Recover access to your account.' : 'Your safety, our priority.'}</p></header>
       {error && <p className="sa-error" role="alert">{error}</p>}{message && <p className="sa-message" role="status">{message}</p>}
+      {!signup && !recovery && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', marginBottom: '1rem' }}>
+          {demoAccounts.map(account => (
+            <button key={account.role} type="button" disabled={busy} onClick={() => directDemoLogin(account)} style={{ padding: '0.6rem 0.75rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#faf5ee', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left', color: '#1f1b16' }}>
+              Direct login: {account.label}
+            </button>
+          ))}
+          <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+            <select aria-label="Select QRT unit" value={selectedQrtId} onChange={e => setSelectedQrtId(e.target.value)} disabled={busy} style={{ padding: '0.55rem 0.4rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#1f1b16' }}>
+              {qrtDemoIds.map(qid => <option key={qid} value={qid}>{qid}</option>)}
+            </select>
+            <button type="button" disabled={busy} onClick={() => directDemoLogin({ role: 'qrt', label: selectedQrtId, id: selectedQrtId, passkey: 'qrt123', scope: 'personnel' })} style={{ flex: 1, padding: '0.6rem 0.6rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#faf5ee', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left', color: '#1f1b16' }}>
+              Direct login: QRT
+            </button>
+          </div>
+        </div>
+      )}
       {complete ? <a className="sa-primary" href="/login">Continue to sign in <ArrowRight size={17}/></a> : signup && !step ? <>
         <fieldset className="sa-roles"><legend>How will you use Suraksha?</legend><div className="sa-role-grid">{roles.map(({ id, title, description, icon: Icon }) => <label key={id} className={'sa-role' + (role === id ? ' selected' : '')}><input type="radio" name="role" value={id} checked={role === id} onChange={() => setRole(id)}/><Icon size={24} strokeWidth={1.6}/><strong>{title}</strong><span>{description}</span>{role === id && <Check className="sa-check" size={17}/>}</label>)}</div></fieldset>
         <button className="sa-primary" disabled={!role} onClick={() => setStep(1)}>Continue <ArrowRight size={17}/></button>
