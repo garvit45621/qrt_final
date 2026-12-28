@@ -1,4 +1,5 @@
 import { record, campus } from '../services/sosTracking.js';
+import {progress} from './progress.js';
 import express from 'express';
 import { dbAll, dbGet, dbRun, dbTransaction } from '../db/adapter.js';
 import { authenticateStaff, allowRoles, STAFF_ROLES, ROLE_LABELS, hashPassword, staffSessions } from '../security/staffAccess.js';
@@ -18,6 +19,7 @@ router.use(async (req, res, next) => {
   }
 });
 
+router.get('/progress',progress);
 const sameCollege = 'lower(trim(college_name)) = lower(?)';
 
 router.get('/overview', async (req, res) => {

@@ -5,8 +5,9 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 
 const TRIGGER_REGEX = /\b(help|bachao|bachaao|bacaho|bacho|bacha\s*lo|madad|save\s*me|emergency|sos|danger|police)\b/i;
 const CONTEXTUAL_TRIGGERS = ['Help', 'Bachao', 'Madad', 'Save me', 'Emergency', 'SOS', 'Police'];
+const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://suraksha-backend-bobz.onrender.com/api').replace(/\/$/, '');
 const ANALYZE_AUDIO_URLS = [
-  'http://10.110.38.200:5005/api/agnes/analyze-audio',
+  `${API_BASE_URL}/agnes/analyze-audio`,
   'https://suraksha-backend-bobz.onrender.com/api/agnes/analyze-audio',
 ];
 

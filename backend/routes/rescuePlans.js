@@ -4,7 +4,7 @@ import db from "../db.js";
 import { dbAll, dbGet, dbRun, dbTransaction } from "../db/adapter.js";
 import { isPostgresConfigured } from "../db/postgres.js";
 import { authenticateStaff, allowRoles } from "../security/staffAccess.js";
-import { campus, sameCampus } from "../services/sosTracking.js";
+import { campus, sameCampus, notifyTracking } from "../services/sosTracking.js";
 import {
   generateLiveRescuePlan,
   validFix,
@@ -178,6 +178,7 @@ export function createRescuePlansRouter({
           [incident.id, req.staff.id, "agnes_plan_generated", `Plan ${id}`],
         );
       });
+      void notifyTracking(incident.id);
       res.json({
         success: true,
         plan: { ...plan, id, reviewStatus: "pending" },
@@ -252,6 +253,7 @@ export function createRescuePlansRouter({
           ],
         );
       });
+      void notifyTracking(row.sos_id);
       res.json({ success: true, reviewStatus: action });
     } catch (error) {
       sendError(res, error);

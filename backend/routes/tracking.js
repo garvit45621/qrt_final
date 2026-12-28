@@ -107,6 +107,7 @@ router.post('/start', async (req, res) => {
     await addLocation(tx, id, req.staff.id, req.body);
   });
   await record(id, req.staff.id, 'triggered');
+  await record(id,'Security queue','security_alert');
   const env = process.env;
   const policy = await dbGet('SELECT sms FROM safety_policy WHERE college=?', [await campus(req.staff.id)]);
   if (
