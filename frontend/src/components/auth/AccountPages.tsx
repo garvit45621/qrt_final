@@ -11,6 +11,13 @@ interface Props {
   onLogin: (role: UserRole, details: { name: string; id: string; isDemo?: boolean }, destination?: FeatureDestination) => void;
 }
 
+const demoAccounts = [
+  { role: 'officer', label: 'Security Officer', id: 'QRT-ALPHA-04', passkey: 'badge123' },
+  { role: 'qrt', label: 'QRT Responder', id: 'QRT-UNIT-02', passkey: 'qrt123' },
+  { role: 'admin', label: 'Estates Admin', id: 'ADM-ESTATES-09', passkey: 'admin123' },
+  { role: 'superadmin', label: 'System Admin', id: 'SUPER-GOV-01', passkey: 'super123' },
+];
+
 export function AccountPages({ mode, onLogin }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +39,18 @@ export function AccountPages({ mode, onLogin }: Props) {
     <label htmlFor={'account-' + name}>{label}</label>
     <input id={'account-' + name} name={name} type={type} required disabled={busy} value={values[name]} onChange={event => setValues(current => ({ ...current, [name]: event.target.value }))} {...options}/>
   </React.Fragment>;
+  const directDemoLogin = async (account: (typeof demoAccounts)[number]) => {
+    if (busy) return;
+    setError(''); setMessage('');
+    setBusy(true);
+    try {
+      const result = await apiLogin(undefined, { id: account.id, passkey: account.passkey });
+      if (!result.success) { setError(result.error); return; }
+      const destination = new URLSearchParams(window.location.search).get('destination');
+      onLogin(result.user.role, result.user, ['dispatch', 'community', 'admin'].includes(destination || '') ? destination as FeatureDestination : undefined);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to complete this request. Please try again.'); }
+    finally { setBusy(false); }
+  };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -74,6 +93,15 @@ export function AccountPages({ mode, onLogin }: Props) {
         <p className="gateway-intro">{mode === 'signup' ? 'Enter your details and choose the staff role you are requesting.' : mode === 'recovery' ? 'Use your registered mobile number to receive a password reset code.' : 'Log in with your ID and password.'}</p>
         {message && <p className="account-message" role="status">{message}</p>}
         {error && <p className="account-error" role="alert">{error}</p>}
+        {mode === 'login' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', marginBottom: '1rem' }}>
+            {demoAccounts.map(account => (
+              <button key={account.role} type="button" className="secondary-action" disabled={busy} onClick={() => directDemoLogin(account)} style={{ padding: '0.6rem 0.75rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#faf5ee', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
+                Direct login: {account.label}
+              </button>
+            ))}
+          </div>
+        )}
         {complete ? <a className="primary-action account-return" href="/login">Go to login <ArrowRight size={18}/></a> : <form className="staff-login-form" onSubmit={submit} aria-busy={busy}>
           {mode === 'signup' && <><label htmlFor="account-role">Staff role</label><select id="account-role" name="role" required disabled={busy} value={role} onChange={event => { setRole(event.target.value); setError(''); }}><option value="" disabled>Choose your role</option>{workspaces.map(workspace => <option key={workspace.role} value={workspace.role}>{workspace.title}</option>)}</select><small className="account-field-hint">Your requested role must be approved by a System Admin.</small></>}
           {mode === 'signup' && field('name', 'Full name', 'text', { maxLength: 120, autoComplete: 'name', pattern: '.*\\S.*' })}
