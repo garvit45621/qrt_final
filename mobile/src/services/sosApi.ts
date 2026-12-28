@@ -1,8 +1,9 @@
 import { SosAlert, SosLocation, SosStatus } from '../types/sos';
 
-const LOCAL_BASE_URL = 'http://10.110.38.200:5005/api';
-const PROD_BASE_URL = 'https://suraksha-backend-bobz.onrender.com/api';
+// Point this at the same backend used by the Security Operations website.
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://suraksha-backend-bobz.onrender.com/api';
 const activeAlerts = new Map<string, SosAlert>();
+const trackingTokens = new Map<string, string>();
 
 function mapBackendStatus(raw?: string): SosStatus {
   switch (raw?.toUpperCase()) {
@@ -32,9 +33,10 @@ export const sosApi = {
     const payload = JSON.stringify({
       user_id: params.studentId,
       user_name: params.studentName,
-      latitude: params.location?.latitude ?? 13.1332,
-      longitude: params.location?.longitude ?? 77.5670,
-      location_name: 'BMSIT Campus',
+      latitude: params.location?.latitude ?? null,
+      longitude: params.location?.longitude ?? null,
+      accuracy: params.location?.accuracy ?? null,
+      location_name: params.location ? 'Shared GPS location' : 'Location unavailable',
       ...(params.voiceTriage
         ? {
             voice_transcript: params.voiceTriage.transcript,
@@ -44,30 +46,18 @@ export const sosApi = {
         : {}),
     });
 
-    let response: Response;
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      response = await fetch(`${LOCAL_BASE_URL}/sos/trigger`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-    } catch {
-      response = await fetch(`${PROD_BASE_URL}/sos/trigger`, {
+    const response = await fetch(`${API_BASE_URL}/sos/trigger`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload,
       });
-    }
 
     if (!response.ok) {
       throw new Error(`Security server returned ${response.status}`);
     }
 
     const data = await response.json();
+    if (!data?.trackingToken || !data?.sosAlert?.id) throw new Error('The server did not start a tracking session. Update the backend and try again.');
     const raw = data?.sosAlert;
     const now = new Date().toISOString();
 
@@ -95,12 +85,20 @@ export const sosApi = {
     };
 
     activeAlerts.set(alert.id, alert);
+    trackingTokens.set(alert.id, data.trackingToken);
     return alert;
   },
 
   async updateSosLocation(sosId: string, location: SosLocation): Promise<void> {
     const existing = activeAlerts.get(sosId);
-    if (existing && existing.status !== 'Resolved') {
+    const token = trackingTokens.get(sosId);
+    if (existing && token && existing.status !== 'Resolved') {
+      const response = await fetch(`${API_BASE_URL}/sos/${encodeURIComponent(sosId)}/location`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy }),
+      });
+      if (!response.ok) throw new Error(`Location update failed: ${response.status}`);
       existing.location = location;
       existing.updatedAt = new Date().toISOString();
     }
@@ -112,7 +110,7 @@ export const sosApi = {
 
     // Poll public status endpoint if friend's backend exposes GET /sos/:id/status;
     // otherwise stay at 'Delivered' until dispatched/resolved on the website.
-    for (const base of [LOCAL_BASE_URL, PROD_BASE_URL]) {
+    for (const base of [API_BASE_URL]) {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 2500);
@@ -146,24 +144,28 @@ export const sosApi = {
   },
 
   async cancelSos(sosId: string): Promise<SosAlert | null> {
-    for (const base of [LOCAL_BASE_URL, PROD_BASE_URL]) {
+    const token = trackingTokens.get(sosId);
+    if (!token) throw new Error('The SOS tracking session is unavailable. Contact Security to resolve it.');
+    for (const base of [API_BASE_URL]) {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 3000);
         const res = await fetch(`${base}/sos/${sosId}/cancel`, {
           method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
-        if (res.ok) break;
+        if (!res.ok) throw new Error(`Could not cancel SOS: ${res.status}`);
       } catch {
-        // Ignore if unreachable or staff-gated
+        throw new Error('Could not cancel SOS on the server. Check your connection or contact Security.');
       }
     }
     const existing = activeAlerts.get(sosId);
     if (!existing) return null;
     existing.status = 'Resolved';
     existing.updatedAt = new Date().toISOString();
+    trackingTokens.delete(sosId);
     return { ...existing };
   },
 };

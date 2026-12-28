@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
@@ -6,13 +7,25 @@ import twilio from 'twilio';
 import { classifyAcousticDistressTelemetry, deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
 import { predictScreamFromWav } from '../services/screamDetectorService.js';
 import { getWhatsAppGatewayStatus, getWhatsAppSubscribers, isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
-import { stopTracking, record, sameCampus } from '../services/sosTracking.js';
+import { stopTracking, record, sameCampus, notifyTracking } from '../services/sosTracking.js';
 
 const router = express.Router();
+db.exec('CREATE TABLE IF NOT EXISTS mobile_sos_sessions (sos_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL)');
+const gpsValid = (p) => Number.isFinite(p?.latitude) && Math.abs(p.latitude) <= 90 && Number.isFinite(p?.longitude) && Math.abs(p.longitude) <= 180 && (p.accuracy == null || Number.isFinite(p.accuracy) && p.accuracy >= 0);
+function mobileSession(req) {
+  const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1];
+  const id = /^\/([^/]+)\//.exec(req.path)?.[1];
+  const stored = id && db.prepare('SELECT token_hash FROM mobile_sos_sessions WHERE sos_id=?').get(id)?.token_hash;
+  return !!(token && stored && timingSafeEqual(Buffer.from(createHash('sha256').update(token).digest('hex')), Buffer.from(stored)));
+}
 router.use((req, res, next) => {
   if (req.method !== 'GET' && demoMode(req)) return res.status(403).json({ error: 'Demo accounts cannot change or send SOS alerts.' });
   if (req.method === 'POST' && req.path === '/trigger') return next();
   if (req.method === 'GET' && /^\/[^/]+\/status$/.test(req.path)) return next();
+  if (req.method === 'POST' && /^\/[^/]+\/(location|cancel)$/.test(req.path) && mobileSession(req)) {
+    req.mobileSession = true;
+    return next();
+  }
   const roles = (req.method === 'GET' && req.path === '/active') || (req.method === 'POST' && (req.path.endsWith('/resolve') || req.path.endsWith('/acknowledge')))
     ? ['officer', 'qrt']
     : ['officer'];
@@ -28,6 +41,18 @@ router.param('id',(req,res,next,id)=>{
   if(req.staff?.role==='qrt' && req.method==='POST')return res.status(403).json({error:'Use assignment status transitions.'});
   if(req.staff && !visible(req,db.prepare('SELECT * FROM sos_alerts WHERE id=?').get(id))) return res.status(404).json({error:'Alert unavailable'});
   next();
+});
+router.post('/:id/location', (req, res) => {
+  if (!req.mobileSession) return res.status(403).json({ error: 'Mobile SOS session required' });
+  if (!gpsValid(req.body)) return res.status(400).json({ error: 'Valid GPS coordinates required' });
+  const alert = db.prepare("SELECT user_id FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED') AND demo_only=0").get(req.params.id);
+  if (!alert) return res.status(404).json({ error: 'Active SOS not found' });
+  db.transaction(() => {
+    db.prepare('INSERT INTO sos_locations (sos_id,user_id,latitude,longitude,accuracy) VALUES (?,?,?,?,?)').run(req.params.id, alert.user_id, req.body.latitude, req.body.longitude, req.body.accuracy ?? null);
+    db.prepare("UPDATE sos_alerts SET latitude=?, longitude=?, location_name='Shared GPS location' WHERE id=?").run(req.body.latitude, req.body.longitude, req.params.id);
+  })();
+  notifyTracking(req.params.id);
+  res.json({ success: true });
 });
 router.post('/:id/events',allowRoles('officer'),(req,res)=>{
   const {action,note}=req.body;
@@ -116,7 +141,10 @@ router.get('/active', (req, res) => {
       const events=db.prepare('SELECT action,at,note,actor FROM safety_events WHERE subject=? ORDER BY id').all(alert.id);
       if(['RESOLVED','CANCELLED'].includes(alert.status)) return {id:alert.id,status:alert.status,created_at:alert.created_at,events:events.map(({action,at})=>({action,at}))};
       alert.events=req.staff.role==='officer'?events:events.map(({action,at})=>({action,at}));
-      alert.updated=db.prepare('SELECT received_at FROM sos_locations WHERE sos_id=? ORDER BY id DESC LIMIT 1').get(alert.id)?.received_at || alert.created_at;
+      const latest=db.prepare('SELECT latitude,longitude,accuracy,received_at FROM sos_locations WHERE sos_id=? ORDER BY id DESC LIMIT 1').get(alert.id);
+      alert.updated=latest?.received_at || (Number.isFinite(alert.latitude) && Number.isFinite(alert.longitude) ? alert.created_at : null);
+      alert.accuracy=latest?.accuracy ?? null;
+      if (latest) { alert.latitude=latest.latitude; alert.longitude=latest.longitude; }
       let isoCreated = alert.created_at;
       if (isoCreated && !isoCreated.endsWith('Z') && !isoCreated.includes('T') && !isoCreated.includes('+')) {
         isoCreated = isoCreated.replace(' ', 'T') + 'Z';
@@ -149,36 +177,18 @@ router.post('/trigger', async (req, res) => {
     transit_distance,
   } = req.body;
 
-  if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180) return res.status(400).json({error:'Valid GPS required'});
+  const hasGps = latitude != null || longitude != null;
+  if (hasGps && !gpsValid({latitude,longitude,accuracy:req.body.accuracy})) return res.status(400).json({error:'Valid GPS required'});
   const targetUserId = user_id || 'Unidentified';
 
-  // Deduplicate rapid double-taps from the same user within 4 seconds (using epoch math to avoid ISO 'T' vs ' ' string bug)
-  try {
-    const recent = db
-      .prepare(
-        "SELECT id,status FROM sos_alerts WHERE NOT EXISTS (SELECT 1 FROM sos_tracking t WHERE t.sos_id=sos_alerts.id) AND user_id = ? AND status = 'ACTIVE_DISPATCH' AND CAST(strftime('%s', created_at) AS INTEGER) >= (CAST(strftime('%s', 'now') AS INTEGER) - 4) ORDER BY created_at DESC LIMIT 1"
-      )
-      .get(targetUserId);
-
-    if (recent) {
-      return res.status(200).json({
-        success: true,
-        deduplicated: true,
-        sosAlert: recent,
-        message: 'Duplicate SOS trigger within 4s window merged.',
-      });
-    }
-  } catch (dedupErr) {
-    console.warn('[DB DEDUP CHECK]', dedupErr.message);
-  }
-
   const nowIso = new Date().toISOString();
-  const id = `SOS-${Date.now()}`;
+  const id = `SOS-${randomUUID()}`;
+  const trackingToken = randomBytes(32).toString('hex');
   const alertRecord = {
     id,
     user_id: targetUserId,
     user_name: user_name || 'Unidentified',
-    latitude,longitude,location_name:location_name||'Shared GPS location',
+    latitude: hasGps ? latitude : null, longitude: hasGps ? longitude : null, location_name:hasGps ? 'Shared GPS location' : 'Location unavailable',
     help_origin_location:null,help_origin_lat:null,help_origin_lng:null,transit_distance:null,
     status:'ACTIVE_DISPATCH',assigned_unit:null,eta_seconds:null,
     created_at: nowIso,
@@ -205,6 +215,8 @@ router.post('/trigger', async (req, res) => {
       alertRecord.eta_seconds,
       alertRecord.created_at
     );
+    db.prepare('INSERT INTO mobile_sos_sessions (sos_id,token_hash) VALUES (?,?)').run(id, createHash('sha256').update(trackingToken).digest('hex'));
+    if (hasGps) db.prepare('INSERT INTO sos_locations (sos_id,user_id,latitude,longitude,accuracy) VALUES (?,?,?,?,?)').run(id, targetUserId, latitude, longitude, req.body.accuracy ?? null);
 
     // --- EMERGENCY DISPATCH (PARALLEL FAST DISPATCH VIA GREEN API & TWILIO) ---
     const fallbackSubscriber = getWhatsAppSubscribers()[0]?.phone || '';
@@ -250,11 +262,7 @@ router.post('/trigger', async (req, res) => {
       directive,
     });
     try { db.prepare('UPDATE sos_alerts SET acoustic_triage = ? WHERE id = ?').run(triagePayload, alertRecord.id); } catch {}
-    const safeHavenLine = agnesPlan?.student_guidance?.action || 'Proceed towards nearest Solar Blue-Light Station';
-    const routeScore = agnesPlan?.metrics?.route_safety_score || 96;
-    const routeLumens = agnesPlan?.metrics?.average_route_lumens || 125;
-
-    const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}\n*Assigned QRT:* ${alertRecord.assigned_unit}\n*Help Dispatched From:* ${alertRecord.help_origin_location}\n*Transit Distance:* ${alertRecord.transit_distance}\n*Agnes AI Safe Haven:* ${safeHavenLine}\n*Agnes Route Safety:* ${routeScore}/100 (${routeLumens} lm • 0 Darkspots)${agnesContext ? `\n*Agnes AI Triage:* ${agnesContext}` : ''}\n*GPS Live Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}\n*Status:* QRT En Route (ETA ${alertRecord.eta_seconds}s)`;
+    const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}${agnesContext ? `\n*Acoustic triage:* ${agnesContext}` : ''}${hasGps ? `\n*GPS Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}` : ''}\n*Status:* Awaiting security acknowledgement`;
     // Fire Green API & Twilio dispatches in parallel for instant sub-second response
     const greenApiPromise = sendGreenApiWhatsApp(waBody, recipientPhone);
     const twilioSmsPromise = (async () => {
@@ -294,10 +302,11 @@ router.post('/trigger', async (req, res) => {
     return res.status(201).json({
       success: true,
       sosAlert: alertRecord,
+      trackingToken,
       screamPrediction,
       acousticTriage,
-      agnesGuidance: agnesPlan.student_guidance,
-      agnesMetrics: agnesPlan.metrics,
+      agnesGuidance: null,
+      agnesMetrics: null,
       dispatchAlerts: {
         sms: smsStatus,
         whatsapp: whatsappStatus,
@@ -370,7 +379,7 @@ router.post('/:id/cancel', (req, res) => {
   try {
     const stmt = db.prepare("UPDATE sos_alerts SET status = 'CANCELLED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')");
     if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
-    stopTracking(id,req.staff.id);
+    stopTracking(id,req.staff?.id || id);
     return res.json({ success: true, message: `SOS ${id} cancelled.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

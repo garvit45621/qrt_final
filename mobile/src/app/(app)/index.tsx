@@ -146,7 +146,7 @@ export default function HomeScreen() {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        setLocationError('Location permission denied — SOS sent without GPS.');
+          setLocationError('Location permission denied. SOS will be sent without GPS; Security cannot track you live.');
         return null;
       }
 
@@ -164,7 +164,7 @@ export default function HomeScreen() {
       setLocationError(null);
       return loc;
     } catch {
-      setLocationError('Location unavailable — SOS sent without GPS.');
+        setLocationError('Location unavailable. SOS will be sent without GPS; Security cannot track you live.');
       return null;
     }
   };
@@ -189,11 +189,11 @@ export default function HomeScreen() {
             updatedAt: new Date().toISOString(),
           };
           setCurrentLocation(loc);
-          void sosApi.updateSosLocation(sosId, loc);
+            void sosApi.updateSosLocation(sosId, loc).catch(() => setLocationError('Live GPS update failed. Last known location is still visible to Security.'));
         }
       );
     } catch {
-      // Live updates optional if GPS fails
+      setLocationError('Live GPS is unavailable. Security can see the last known location.');
     }
   };
 
@@ -210,7 +210,7 @@ export default function HomeScreen() {
       const loc = await Promise.race([
         getInitialLocation(),
         new Promise<SosLocation | null>((resolve) =>
-          setTimeout(() => resolve(currentLocation), 2000)
+            setTimeout(() => resolve(currentLocation), 5000)
         ),
       ]);
       const voiceTriage = voiceTriageRef.current;
@@ -253,7 +253,12 @@ export default function HomeScreen() {
 
   const handleResolve = async () => {
     if (!activeAlert) return;
-    await sosApi.cancelSos(activeAlert.id);
+      try {
+        await sosApi.cancelSos(activeAlert.id);
+      } catch (error) {
+        setSosError(error instanceof Error ? error.message : 'Could not cancel SOS. Contact Security.');
+        return;
+      }
     setActiveAlert(null);
     locationSubRef.current?.remove();
     locationSubRef.current = null;

@@ -40,8 +40,8 @@ export function initDatabase() {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       user_name TEXT NOT NULL,
-      latitude REAL NOT NULL,
-      longitude REAL NOT NULL,
+      latitude REAL,
+      longitude REAL,
       location_name TEXT NOT NULL,
       help_origin_location TEXT,
       help_origin_lat REAL,
@@ -53,6 +53,20 @@ export function initDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  // Existing installations used NOT NULL GPS fields. Preserve alerts while allowing an
+  // emergency to be dispatched even when the device has not acquired a GPS fix.
+  if (db.pragma('table_info(sos_alerts)').some(column => ['latitude', 'longitude'].includes(column.name) && column.notnull)) {
+    const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='sos_alerts'").get().sql;
+    const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='sos_alerts' AND sql IS NOT NULL").all().map(row => row.sql);
+    const columns = db.pragma('table_info(sos_alerts)').map(column => column.name);
+    db.transaction(() => {
+      db.exec(schema.replace(/CREATE TABLE(?: IF NOT EXISTS)? sos_alerts/i, 'CREATE TABLE sos_alerts_location_migration').replace(/(latitude|longitude) REAL NOT NULL/gi, '$1 REAL'));
+      db.exec(`INSERT INTO sos_alerts_location_migration (${columns.join(',')}) SELECT ${columns.join(',')} FROM sos_alerts`);
+      db.exec('DROP TABLE sos_alerts');
+      db.exec('ALTER TABLE sos_alerts_location_migration RENAME TO sos_alerts');
+      for (const index of indexes) db.exec(index);
+    })();
+  }
   if (!db.pragma('table_info(sos_alerts)').some(column => column.name === 'acoustic_triage')) db.exec('ALTER TABLE sos_alerts ADD COLUMN acoustic_triage TEXT');
 
   // 3. Incidents Table

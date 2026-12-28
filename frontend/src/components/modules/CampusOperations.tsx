@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { staffRequest } from '../../api/client';
+import { openTrackingSocket, staffRequest } from '../../api/client';
 
 const stamp = (s: string) => Date.parse(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
 const fixed = (p: any) => Number.isFinite(p?.latitude) && Number.isFinite(p?.longitude);
 const point = (p: any) => L.latLng(p.latitude, p.longitude);
 const stale = (p: any) => p.updated && Date.now() - stamp(p.updated) > 30000;
-export function CampusMap({ items, select }: { items: any[]; select: (id: string) => void }) {
+export function CampusMap({ items, select, selectedId }: { items: any[]; select: (id: string) => void; selectedId?: string }) {
   const div = useRef<HTMLDivElement>(null),
     map = useRef<L.Map | null>(null);
+  const markers = useRef<Map<string, L.Marker>>(new Map());
   const [error, warn] = useState(false);
   const pins = items.filter(fixed);
   useEffect(() => {
@@ -26,16 +27,25 @@ export function CampusMap({ items, select }: { items: any[]; select: (id: string
     return () => {
       view.remove();
       map.current = null;
+      markers.current.clear();
     };
   }, [!!pins.length]);
   useEffect(() => {
     if (!map.current) return;
-    const group = L.layerGroup().addTo(map.current);
+    const seen = new Set<string>();
     for (const p of pins) {
+      seen.add(p.id);
       const name = (p.title || p.user_name || p.id) + (stale(p) ? ' · Last known' : '');
       const label = document.createElement('span');
       label.textContent = name;
-      L.marker(point(p), {
+      const old = markers.current.get(p.id);
+      if (old) {
+        old.setLatLng(point(p));
+        old.setTooltipContent(label);
+        old.setIcon(L.divIcon({ className: 'sos-map-pin' + (stale(p) ? ' stale' : p.unit ? ' unit' : ''), iconSize: [21, 21] }));
+        continue;
+      }
+      const marker = L.marker(point(p), {
         title: name,
         alt: name,
         icon: L.divIcon({
@@ -45,12 +55,15 @@ export function CampusMap({ items, select }: { items: any[]; select: (id: string
       })
         .bindTooltip(label)
         .on('click', () => select(p.id))
-        .addTo(group);
+        .addTo(map.current);
+      markers.current.set(p.id, marker);
     }
-    return () => {
-      group.remove();
-    };
+    for (const [key, marker] of markers.current) if (!seen.has(key)) { marker.remove(); markers.current.delete(key); }
   }, [items]);
+  useEffect(() => {
+    const selected = pins.find(p => p.id === selectedId);
+    if (selected && map.current) map.current.panTo(point(selected), { animate: true });
+  }, [selectedId, items]);
   return pins.length ? (
     <>
       <div ref={div} aria-label="Campus locations" role="region" />
@@ -99,6 +112,19 @@ export function DispatchMap() {
     const timer = setInterval(poll, 5000);
     const clock = setInterval(() => setNow(Date.now()), 1000);
     return () => { clearInterval(timer); clearInterval(clock); };
+  }, []);
+  useEffect(() => {
+    let socket: WebSocket;
+    let retry: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const connect = () => {
+      socket = openTrackingSocket(
+        event => { if (event.type === 'tracking_changed') void load().catch(() => say('Connection lost. Last received records may be outdated.')); },
+        connected => { if (!connected && !stopped) retry = setTimeout(connect, 3000); },
+      );
+    };
+    connect();
+    return () => { stopped = true; clearTimeout(retry); socket?.close(); };
   }, []);
   const closed = (r: any) => ['RESOLVED', 'CANCELLED'].includes(r.status);
   const visible = rows.filter(
@@ -172,6 +198,7 @@ export function DispatchMap() {
       </div>
       <p role="status">{msg || `${visible.length} matching SOS alerts`}</p>
       <CampusMap
+        selectedId={current?.id}
         items={[
           ...visible,
           ...(visible.some((r) => !closed(r))
@@ -198,8 +225,8 @@ export function DispatchMap() {
       {current && !closed(current) && (
         <div key={current.id} className="security-detail"><h3>{current.user_name || 'Person'} · {current.id}</h3>
           <p>{current.status} · {current.location_name || 'Location unavailable'}</p>
-          <p>{locationState} location · {age ?? 'Unknown'} seconds since update</p>
-          <p>{current.latitude}, {current.longitude} · Updated {new Date(stamp(current.updated)).toLocaleString()}</p>
+          <p>{!fixed(current) ? 'GPS unavailable' : locationState === 'Live' ? 'Live location' : 'Last known location'} · {age === null ? 'No fix received' : `${age} seconds since update`}</p>
+          <p>{fixed(current) ? `${Number(current.latitude).toFixed(6)}, ${Number(current.longitude).toFixed(6)}` : 'GPS unavailable'} · Updated {current.updated ? new Date(stamp(current.updated)).toLocaleString() : 'Unknown'}{Number.isFinite(current.accuracy) ? ` · Accuracy ±${Math.round(current.accuracy)} m` : ''}</p>
           <p>QRT · {selectedAssignment ? `${selectedAssignment.responder_id} · ${selectedAssignment.status.replace('_', ' ')}` : 'Not assigned'}</p>
           <button type="button" disabled={agnesBusy} onClick={() => void getAgnes()}>
             {agnesBusy ? 'Getting Agnes assistance…' : 'Get Agnes assistance'}

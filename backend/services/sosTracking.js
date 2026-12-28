@@ -45,8 +45,11 @@ export function notifyTracking(sosId) {
       db
         .prepare('SELECT 1 FROM qrt_assignments WHERE emergency_id = ? AND responder_id = ?')
         .get(sosId, user.id);
+    const alert = db.prepare("SELECT user_id,status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')").get(sosId);
+    const officer = user.role === 'officer' && alert &&
+      (!db.prepare('SELECT 1 FROM users WHERE id=? AND college_name IS NOT NULL').get(alert.user_id) || sameCampus(alert.user_id, user.id));
     if (
-      (assigned ||
+      (officer || assigned ||
         db.prepare('SELECT 1 FROM sos_tracking WHERE sos_id=? AND user_id=?').get(sosId, user.id)) &&
       client.socket.readyState === WebSocket.OPEN
     )

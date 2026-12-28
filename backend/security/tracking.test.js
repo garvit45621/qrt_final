@@ -9,7 +9,61 @@ initDatabase();
 const { staffSessions } = await import('./staffAccess.js');
 const { default: assignments } = await import('../routes/assignments.js');
 const { default: tracking } = await import('../routes/tracking.js');
+const { default: sos } = await import('../routes/sos.js');
 const { attachTrackingSocket } = await import('../services/sosTracking.js');
+
+test('mobile GPS updates reach the officer map and require the SOS tracking token', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/sos', sos);
+  const server = createServer(app);
+  attachTrackingSocket(server);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const officer = staffSessions.issue({ id: 'security-map-officer', name: 'Officer', role: 'officer' });
+  const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/tracking/socket', { origin: base });
+  const call = async (path, body, token) => {
+    const response = await fetch(base + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, data: await response.json() };
+  };
+  try {
+    const connected = new Promise(resolve => socket.once('message', resolve));
+    await new Promise(resolve => socket.once('open', resolve));
+    socket.send(JSON.stringify({ token: officer }));
+    await connected;
+    const start = await call('/sos/trigger', { user_id: 'mobile-gps-test', user_name: 'GPS Test', latitude: 12.1, longitude: 77.1, accuracy: 8 });
+    assert.equal(start.status, 201);
+    const id = start.data.sosAlert.id;
+    const token = start.data.trackingToken;
+    assert.equal(typeof token, 'string');
+    assert.equal((await call(`/sos/${id}/location`, { latitude: 12.2, longitude: 77.2 })).status, 401);
+    assert.equal((await call(`/sos/${id}/location`, { latitude: 12.2, longitude: 77.2 }, 'wrong')).status, 401);
+    const changed = new Promise(resolve => socket.once('message', resolve));
+    assert.equal((await call(`/sos/${id}/location`, { latitude: 12.2, longitude: 77.2, accuracy: 5 }, token)).status, 200);
+    assert.equal(JSON.parse((await changed).toString()).sosId, id);
+    const map = await call('/sos/active', undefined, officer);
+    const row = map.data.alerts.find(alert => alert.id === id);
+    assert.equal(row.latitude, 12.2);
+    assert.equal(row.longitude, 77.2);
+    assert.equal(row.accuracy, 5);
+    assert.equal((await call(`/sos/${id}/cancel`, {}, token)).status, 200);
+    assert.equal((await call(`/sos/${id}/location`, { latitude: 12.3, longitude: 77.3 }, token)).status, 404);
+    const withoutGps = await call('/sos/trigger', { user_id: 'mobile-no-gps', user_name: 'No GPS' });
+    assert.equal(withoutGps.status, 201);
+    assert.equal(withoutGps.data.sosAlert.latitude, null);
+    const pending = (await call('/sos/active', undefined, officer)).data.alerts.find(alert => alert.id === withoutGps.data.sosAlert.id);
+    assert.equal(pending.updated, null);
+    assert.equal((await call(`/sos/${pending.id}/location`, { latitude: 12.4, longitude: 77.4 }, withoutGps.data.trackingToken)).status, 200);
+    assert.equal((await call(`/sos/${pending.id}/cancel`, {}, withoutGps.data.trackingToken)).status, 200);
+  } finally {
+    socket.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
 
 test('consented SOS updates reach only the assigned responder and stop on cancellation', async () => {
   const app = express();
