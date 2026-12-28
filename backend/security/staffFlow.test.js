@@ -10,6 +10,7 @@ const { default: assignments } = await import('../routes/assignments.js');
 const { default: incidents } = await import('../routes/incidents.js');
 const { default: staff } = await import('../routes/staff.js');
 const { default: maintenance } = await import('../routes/maintenance.js');
+const { default: analytics } = await import('../routes/analytics.js');
 
 test('staff login, confidential role guards, responder isolation and lifecycle over HTTP', async () => {
   const app = express();
@@ -18,6 +19,7 @@ test('staff login, confidential role guards, responder isolation and lifecycle o
   app.use('/incidents', incidents);
   app.use('/staff', staff);
   app.use('/maintenance', maintenance);
+  app.use('/analytics', analytics);
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -55,6 +57,13 @@ test('staff login, confidential role guards, responder isolation and lifecycle o
     }
     assert.equal((await request('/assignments', tokens['responder-a'])).data.assignments[0].history.length, 5);
     assert.equal(db.prepare('SELECT status FROM incidents WHERE id = ?').get('CASE-2026-8941').status, 'Resolved');
+    assert.equal((await request('/analytics/charts')).status, 401);
+    const charts = await request('/analytics/charts', tokens['officer-test']);
+    assert.equal(charts.status, 200);
+    assert.equal(charts.data.categories.reduce((sum, item) => sum + item.count, 0), charts.data.total);
+    assert.equal(charts.data.hours.reduce((sum, item) => sum + item.count, 0), charts.data.dated);
+    assert.equal(charts.data.response.resolved, 1);
+    assert.equal(charts.data.response.arrivalSamples, 1);
     await request('/auth/logout', tokens['responder-a'], 'POST');
     assert.equal((await request('/assignments', tokens['responder-a'])).status, 401);
     assert.equal((await request('/staff', tokens['officer-test'])).status, 403);
