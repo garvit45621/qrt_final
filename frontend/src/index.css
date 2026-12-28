@@ -263,6 +263,8 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
 .breadcrumb, .topbar-actions { display: flex; align-items: center; gap: 10px; }
+.agnes-topbar-link { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 8px 13px; border: 1px solid #b21f48; border-radius: 8px; background: #fff7f8; color: #8f173b; font: inherit; font-weight: 700; cursor: pointer; }
+.agnes-topbar-link:focus-visible { outline: 3px solid #a61c43; outline-offset: 2px; }
 .breadcrumb { color: #607587; font-size: 13px; font-weight: 600; }
 .breadcrumb strong { color: #23384a; }
 .icon-control, .menu-toggle, .mobile-close {

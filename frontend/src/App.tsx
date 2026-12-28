@@ -6,7 +6,7 @@ const QRTResponderDashboard = lazy(() => import('./components/modules/QRTRespond
 const StaffAdministration = lazy(() => import('./components/modules/StaffAdministration').then(module => ({ default: module.StaffAdministration })));
 const SystemAdminHome = lazy(() => import('./components/modules/SystemAdminHome').then(module => ({ default: module.SystemAdminHome })));
 import { WorkspaceErrorBoundary } from './components/motion/WorkspaceErrorBoundary';
-import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, FileText, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, Radio, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, ClipboardCheck, FileText, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, Radio, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
 import { UserRole } from './components/modules/RoleSimulatorBar';
 import { PortalGateway, FeatureDestination } from './components/auth/PortalGateway';
 import { AccountPages } from './components/auth/AccountPages';
@@ -28,8 +28,10 @@ import { SOSLocationSharing } from './components/modules/SOSLocationSharing';
 const IncidentReportWizard = lazy(() => import('./components/modules/IncidentReportWizard').then(module => ({ default: module.IncidentReportWizard })));
 const AgnesSafeWalkCard = lazy(() => import('./components/modules/AgnesSafeWalkCard').then(module => ({ default: module.AgnesSafeWalkCard })));
 const AgnesPhysicalRescuePlanner = lazy(() => import('./components/modules/AgnesPhysicalRescuePlanner').then(module => ({ default: module.AgnesPhysicalRescuePlanner })));
+const AgnesQrtPlanner = lazy(() => import('./components/modules/AgnesQrtPlanner').then(module => ({ default: module.AgnesQrtPlanner })));
+const QrtResponseCenter = lazy(() => import('./components/modules/QrtResponseCenter').then(module => ({ default: module.QrtResponseCenter })));
 
-export type NavTab = 'hub' | 'adminhome' | 'staff' | 'qrt' | 'report' | 'safewalk' | 'agnes' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
+export type NavTab = 'hub' | 'adminhome' | 'staff' | 'qrt' | 'report' | 'safewalk' | 'agnes' | 'response' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
 type StaffRole = Exclude<UserRole, 'posh'>;
 type StaffUser = { role: StaffRole; name: string; id: string; isDemo?: boolean };
 type NavItem = { id: NavTab; label: string; icon: typeof Activity; description: string };
@@ -39,6 +41,7 @@ const items: Partial<Record<NavTab, NavItem>> = {
   staff: { id: 'staff', label: 'Staff & permissions', icon: Users, description: 'Manage authorized staff accounts and their assigned roles.' },
   qrt: { id: 'qrt', label: 'My assignments', icon: Radio, description: 'Emergency assignments for your responder account.' },
   agnes: { id: 'agnes', label: 'Agnes rescue planning', icon: Activity, description: 'Review rescue routes, response telemetry and Agnes planning tools.' },
+  response: { id: 'response', label: 'Response Center', icon: ClipboardCheck, description: 'Manage responder readiness, assistance requests and post-incident work.' },
   report: { id: 'report', label: 'Incident reporting', icon: FileText, description: 'Record a campus safety concern and supporting details.' },
   safewalk: { id: 'safewalk', label: 'SafeWalk', icon: ShieldCheck, description: 'Plan an accompanied journey with Agnes campus route guidance.' },
   dispatch: { id: 'dispatch', label: 'Security operations', icon: Radio, description: 'Monitor incoming alerts and coordinate campus responses.' },
@@ -50,7 +53,7 @@ const items: Partial<Record<NavTab, NavItem>> = {
 };
 const roleTabs: Record<StaffRole, NavTab[]> = {
   student: [],
-  qrt: ['qrt'],
+  qrt: ['qrt', 'agnes', 'response'],
   officer: ['dispatch', 'community'],
   admin: ['admin', 'community', 'darkspot', 'analytics', 'privacy'],
   superadmin: ['adminhome', 'staff', 'analytics', 'privacy'],
@@ -133,6 +136,7 @@ function Workspace() {
         <header className="workspace-topbar">
           <div className="breadcrumb"><button className="menu-toggle" aria-label="Open navigation" aria-expanded={menuOpen} aria-controls="workspace-navigation" onClick={() => setMenuOpen(true)}><Menu size={21}/></button><span>Workspace</span><ChevronRight size={15}/><strong>{current.label}</strong></div>
           <div className="topbar-actions">
+            {user.role === 'qrt' && <button className="agnes-topbar-link" type="button" onClick={() => setTab('agnes')} aria-label="Open Agnes rescue planner"><Activity size={16}/> Agnes rescue planner</button>}
             <SOSLocationSharing userId={user.id} openRequest={sosRequest}/>
             <label className="language-control"><Globe size={16}/><select aria-label="Language" value={lang} onChange={e => setLang(e.target.value as Language)}>{languages.map(l => <option key={l.id} value={l.id}>{l.native}</option>)}</select><ChevronDown size={14}/></label>
             <button className="icon-control" title="Notifications" aria-label="Notifications" onClick={() => setNotifications(true)}><Bell size={19}/></button>
@@ -143,12 +147,14 @@ function Workspace() {
           <div className="page-heading"><h1 id="workspace-title" tabIndex={-1}>{current.label}</h1><p>{current.description}</p></div>
           <div className="module-content"><WorkspaceErrorBoundary key={tab}><WorkspaceTransition><Suspense fallback={<LoadingSurface/>}>
             {tab === 'qrt' && <QRTResponderDashboard/>}
+            {tab === 'agnes' && user.role === 'qrt' && <AgnesQrtPlanner/>}
+            {tab === 'response' && user.role === 'qrt' && <QrtResponseCenter/>}
             {tab === 'staff' && <StaffAdministration/>}
             {tab === 'adminhome' && <SystemAdminHome onOpenStaff={() => setTab('staff')}/>}
             {tab === 'report' && <IncidentReportWizard onComplete={() => setTab('dispatch')}/>}
             {tab === 'safewalk' && (user.role === 'officer' && !user.isDemo ? <section className="safety-panel"><h2>SafeWalk</h2><WalkingRoutes/></section> : <AgnesSafeWalkCard onTriggerSOS={() => setSosOpen(true)}/>)}
             {tab === 'dispatch' && <SecurityDispatchDashboard demoMode={Boolean(user.isDemo)}/>}
-            {tab === 'agnes' && (user.role === 'officer' && !user.isDemo ? <div className="loading-surface"><h2>Agnes rescue planning</h2><p>No verified rescue planning session is available yet. Assigned emergencies and routes appear in Security operations.</p></div> : <AgnesPhysicalRescuePlanner/>)}
+            {tab === 'agnes' && user.role !== 'qrt' && (user.role === 'officer' && !user.isDemo ? <div className="loading-surface"><h2>Agnes rescue planning</h2><p>No verified rescue planning session is available yet. Assigned emergencies and routes appear in Security operations.</p></div> : <AgnesPhysicalRescuePlanner/>)}
             {tab === 'admin' && <EstatesWorkspace/>}
             {tab === 'community' && <CommunityWatchFeed role={user.role}/>}
             {tab === 'darkspot' && <InfrastructureSpotReporter/>}

@@ -11,18 +11,9 @@ const roles = [
   { id: 'admin', title: 'Admin', description: 'Manage campus safety, staff and oversight.', icon: Building2 },
 ];
 const demoAccounts = [
+  { role: 'qrt', label: 'QRT Responder', id: 'QRT-DEMO-01', passkey: 'qrt123', scope: 'personnel' as const },
   { role: 'officer', label: 'Security Officer', id: 'QRT-ALPHA-04', passkey: 'badge123', scope: 'personnel' as const },
   { role: 'superadmin', label: 'Admin', id: 'SUPER-GOV-01', passkey: 'super123', scope: 'admin' as const },
-];
-const qrtDemoIds = [
-  'QRT-UNIT-01',
-  'QRT-UNIT-02',
-  'QRT-UNIT-03',
-  'QRT-UNIT-04',
-  'QRT-UNIT-05',
-  'QRT-UNIT-06',
-  'QRT-UNIT-07',
-  'QRT-UNIT-08',
 ];
 interface Props { mode: 'login' | 'admin' | 'signup' | 'recovery'; onLogin: (role: UserRole, details: { name: string; id: string; isDemo?: boolean }, destination?: FeatureDestination) => void; }
 export function AccountPages({ mode, onLogin }: Props) {
@@ -33,7 +24,6 @@ export function AccountPages({ mode, onLogin }: Props) {
   const [message, setMessage] = useState('');
   const [complete, setComplete] = useState(false);
   const [show, setShow] = useState(false);
-  const [selectedQrtId, setSelectedQrtId] = useState('QRT-UNIT-02');
   const [requestId, setRequestId] = useState('');
   const [values, setValues] = useState({ name: '', identity: '', password: '', confirm: '', mobile: '', code: '' });
   const signup = mode === 'signup', recovery = mode === 'recovery';
@@ -88,14 +78,6 @@ export function AccountPages({ mode, onLogin }: Props) {
               Direct login: {account.label}
             </button>
           ))}
-          <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-            <select aria-label="Select QRT unit" value={selectedQrtId} onChange={e => setSelectedQrtId(e.target.value)} disabled={busy} style={{ padding: '0.55rem 0.4rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#1f1b16' }}>
-              {qrtDemoIds.map(qid => <option key={qid} value={qid}>{qid}</option>)}
-            </select>
-            <button type="button" disabled={busy} onClick={() => directDemoLogin({ role: 'qrt', label: selectedQrtId, id: selectedQrtId, passkey: 'qrt123', scope: 'personnel' })} style={{ flex: 1, padding: '0.6rem 0.6rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#faf5ee', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left', color: '#1f1b16' }}>
-              Direct login: QRT
-            </button>
-          </div>
         </div>
       )}
       {complete ? <a className="sa-primary" href="/login">Continue to sign in <ArrowRight size={17}/></a> : signup && !step ? <>

@@ -28,7 +28,7 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
 // Initialize Database
-initDatabase();
+await initDatabase();
 initBaileysIfLinked();
 
 // API Routes

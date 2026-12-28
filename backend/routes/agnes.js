@@ -19,11 +19,13 @@ import {
   DEFAULT_QRT_UNITS,
 } from '../services/agnesService.js';
 import { loadPersonalVoiceModel, predictScreamFromWav } from '../services/screamDetectorService.js';
+import rescuePlans from './rescuePlans.js';
 
 const __agnesDir = path.dirname(fileURLToPath(import.meta.url));
 const VOICE_DATA_DIR = path.join(__agnesDir, '..', 'data', 'my_voice');
 
 const router = express.Router();
+router.use(rescuePlans);
 router.use('/posh-triage', (req, res) => res.status(410).json({ error: 'This module has been removed' }));
 
 // Helper to fetch live darkspots from DB if none provided
@@ -60,30 +62,8 @@ router.get('/status', (req, res) => {
   });
 });
 
-// POST /api/agnes/rescue-plan - Synthesize Agnes AI Tactical Rescue Plan
-router.post('/rescue-plan', authenticateStaff, allowRoles('officer'), async (req, res) => {
-  try {
-    const incident = await dbGet("SELECT id, user_id, location_name, latitude, longitude, status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')", [req.body.sosId]);
-    if (!incident || !(await sameCampus(incident.user_id, req.staff.id))) return res.status(404).json({error:'Active SOS unavailable'});
-    const allResponders = await dbAll("SELECT id,name FROM users WHERE role='qrt' AND disabled=0 AND registration_pending=0");
-    const responders = [];
-    for (const user of allResponders) {
-      if (await sameCampus(user.id, req.staff.id)) responders.push(user);
-    }
-    const available = [];
-    for (const user of responders) {
-      const busy = await dbGet("SELECT 1 FROM qrt_assignments WHERE responder_id=? AND status NOT IN ('resolved','rejected')", [user.id]);
-      if (!busy) available.push(user);
-    }
-    const hazards = await dbAll("SELECT title,location FROM dark_spots WHERE status!='Resolved' AND (campus IS NULL OR campus=(SELECT lower(trim(college_name)) FROM users WHERE id=?))", [req.staff.id]);
-    return res.json({success:true,plan:{availableResponders:available,nearbyReports:hazards.filter(h => h.location.toLowerCase()===incident.location_name.toLowerCase()),guidance:'Review the live GPS fix and responder availability. Confirm assignment in Security operations.'}});
-  } catch (error) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
 // POST /api/agnes/compare-baseline - Compare Agnes AI vs. Baseline side-by-side
-router.post('/compare-baseline', authenticateStaff, allowRoles('officer'), async (req, res) => {
+router.post('/compare-baseline', authenticateStaff, allowRoles('officer', 'superadmin'), async (req, res) => {
   try {
     const { incident, darkSpots, qrtUnits } = req.body;
     const targetIncident = incident || {
@@ -105,7 +85,7 @@ router.post('/compare-baseline', authenticateStaff, allowRoles('officer'), async
 });
 
 // GET /api/agnes/benchmarks - Run standard reproducible benchmark suite across 5 scenarios
-router.get('/benchmarks', authenticateStaff, allowRoles('officer'), async (req, res) => {
+router.get('/benchmarks', authenticateStaff, allowRoles('officer', 'superadmin'), async (req, res) => {
   try {
     const benchmarkData = await runStandardBenchmarkSuite();
     return res.json({ success: true, benchmark: benchmarkData });

@@ -6,6 +6,7 @@ import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 import { sendGreenApiWhatsApp } from './sos.js';
 import { stopTracking, notifyTracking, record, sameCampus, campus } from '../services/sosTracking.js';
+import { rescueAccess } from './rescuePlans.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS qrt_assignments (
   id TEXT PRIMARY KEY, emergency_id TEXT NOT NULL, responder_id TEXT NOT NULL,
@@ -50,6 +51,9 @@ const present = async (row) => {
   const closed =
     ['rejected', 'resolved'].includes(row.status) || ['RESOLVED', 'CANCELLED'].includes(sos?.status);
   const sosStatus = sos?.status || (row.status === 'resolved' ? 'RESOLVED' : null);
+  const latest = !closed && sos ? await dbGet('SELECT latitude,longitude,accuracy,received_at FROM sos_locations WHERE sos_id=? ORDER BY id DESC LIMIT 1', [row.emergency_id]) : null;
+  const emergency = JSON.parse(row.emergency_json);
+  const events = await dbAll("SELECT action,note,at FROM safety_events WHERE subject=? AND action IN ('responder_note','agnes_plan_generated','agnes_plan_accepted','agnes_plan_revised','notify_dispatch','request_backup') ORDER BY id DESC LIMIT 30", [row.emergency_id]);
   return {
     ...row,
     sos_status: sosStatus,
@@ -57,7 +61,8 @@ const present = async (row) => {
     acoustic_triage: sos?.acoustic_triage || null,
     emergency: closed
       ? { category: 'Closed assignment', location_name: 'Location hidden' }
-      : JSON.parse(row.emergency_json),
+      : { ...emergency, ...(latest || {}) },
+    responseEvents: events,
     route: closed ? { waypoints: [] } : JSON.parse(row.route_json),
     history: JSON.parse(row.history_json),
     emergency_json: undefined,
@@ -195,12 +200,40 @@ const transitions = {
   resolved: [],
 };
 
+router.post('/:id/notes', allowRoles('qrt'), async (req, res) => {
+  const row = await dbGet('SELECT emergency_id FROM qrt_assignments WHERE id=? AND responder_id=? AND status IN (?,?,?,?)', [req.params.id, req.staff.id, 'assigned','accepted','en_route','arrived']);
+  if (!row) return res.status(404).json({ error: 'Active assignment unavailable.' });
+  try { await rescueAccess(req.staff, row.emergency_id); }
+  catch (error) { return res.status(error.status || 500).json({ error: error.message }); }
+  if (typeof req.body.note !== 'string' || !req.body.note.trim() || req.body.note.length > 1000)
+    return res.status(400).json({ error: 'Add a response note up to 1000 characters.' });
+  await dbRun('INSERT INTO safety_events (subject,actor,action,note) VALUES (?,?,?,?)', [row.emergency_id, req.staff.id, 'responder_note', req.body.note.trim()]);
+  res.status(201).json({ success: true });
+});
+
+router.post('/:id/dispatch-request', allowRoles('qrt'), async (req, res) => {
+  const row = await dbGet('SELECT emergency_id FROM qrt_assignments WHERE id=? AND responder_id=? AND status IN (?,?,?,?)', [req.params.id, req.staff.id, 'assigned', 'accepted', 'en_route', 'arrived']);
+  if (!row) return res.status(404).json({ error: 'Active assignment unavailable.' });
+  try { await rescueAccess(req.staff, row.emergency_id); }
+  catch (error) { return res.status(error.status || 500).json({ error: error.message }); }
+  const action = req.body.action;
+  if (!['notify_dispatch', 'request_backup', 'medical_assistance', 'police_assistance', 'handover_security'].includes(action)) return res.status(400).json({ error: 'Choose a dispatch action.' });
+  const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
+  if (note.length > 500) return res.status(400).json({ error: 'Message must be 500 characters or less.' });
+  const defaults = { request_backup: 'Backup requested by assigned responder.', notify_dispatch: 'Dispatch notified by assigned responder.', medical_assistance: 'Medical assistance requested by assigned responder.', police_assistance: 'Police assistance requested by assigned responder.', handover_security: 'Handover to Security requested by assigned responder.' };
+  await dbRun('INSERT INTO safety_events (subject,actor,action,note) VALUES (?,?,?,?)', [row.emergency_id, req.staff.id, action, note || defaults[action]]);
+  void notifyTracking(row.emergency_id);
+  res.status(201).json({ success: true });
+});
+
 router.patch('/:id/status', allowRoles('qrt'), async (req, res) => {
   const row = await dbGet('SELECT * FROM qrt_assignments WHERE id = ? AND responder_id = ?', [
     req.params.id,
     req.staff.id,
   ]);
   if (!row) return res.status(404).json({ error: 'Assignment not found' });
+  const currentSos = await dbGet('SELECT status FROM sos_alerts WHERE id=?', [row.emergency_id]);
+  if (currentSos && ['RESOLVED','CANCELLED'].includes(currentSos.status)) return res.status(409).json({ error: 'This SOS has ended. Refresh your assignments.' });
   const status = req.body.status;
   if (!transitions[row.status]?.includes(status))
     return res.status(409).json({ error: 'Invalid response status transition' });

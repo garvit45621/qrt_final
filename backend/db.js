@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { initPostgresSchema, isPostgresConfigured } from './db/postgres.js';
+import { hashPassword } from './security/staffAccess.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -206,10 +207,6 @@ export function initDatabase() {
     )
   `);
 
-  if (isPostgresConfigured()) {
-    void initPostgresSchema().catch((err) => console.warn('[DB] Postgres init warning:', err.message));
-  }
-
   // Seed Initial Demo Users if Empty
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();
   if (userCount.count === 0) {
@@ -287,6 +284,13 @@ export function initDatabase() {
 
   }
 
+  // Keep the local QRT demo account available even when an existing database
+  // already contains users and therefore skips the initial seed block.
+  db.prepare("INSERT OR IGNORE INTO users (id, name, role, passkey, is_demo, disabled, registration_pending) VALUES (?, ?, ?, ?, 1, 0, 0)")
+    .run('QRT-DEMO-01', 'Demo QRT Responder', 'qrt', hashPassword('qrt123'));
+  db.prepare("UPDATE users SET role='qrt', passkey=?, is_demo=1, disabled=0, registration_pending=0 WHERE id='QRT-DEMO-01'")
+    .run(hashPassword('qrt123'));
+
   // Seed Community Watch Records if empty
   const cwCount = db.prepare('SELECT COUNT(*) as count FROM community_watch').get();
   if (cwCount.count === 0) {
@@ -358,6 +362,7 @@ export function initDatabase() {
   }
 
   console.log('[DB] Database tables ready.');
+  if (isPostgresConfigured()) return initPostgresSchema();
 }
 
 export default db;

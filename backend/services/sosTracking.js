@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS sos_locations (
   latitude REAL NOT NULL, longitude REAL NOT NULL, accuracy REAL, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS sos_locations_latest ON sos_locations(sos_id, id DESC);`);
+db.exec(`CREATE TABLE IF NOT EXISTS rescue_plans (
+  id TEXT PRIMARY KEY, sos_id TEXT NOT NULL, created_by TEXT NOT NULL, plan_json TEXT NOT NULL,
+  review_status TEXT NOT NULL DEFAULT 'pending', generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+); CREATE INDEX IF NOT EXISTS rescue_plans_incident ON rescue_plans(sos_id);`);
 
 db.exec(`CREATE TABLE IF NOT EXISTS safety_events (
  id INTEGER PRIMARY KEY, subject TEXT, actor TEXT, action TEXT NOT NULL, note TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -138,6 +142,7 @@ export function attachTrackingSocket(server) {
 }
 
 export async function stopTracking(sosId, actor) {
+  await dbRun('DELETE FROM rescue_plans WHERE sos_id = ?', [sosId]);
   await dbRun('UPDATE sos_tracking SET active = 0 WHERE sos_id = ?', [sosId]);
   await dbRun('DELETE FROM sos_locations WHERE sos_id = ?', [sosId]);
   const alert = await dbGet('SELECT status,user_id FROM sos_alerts WHERE id=?', [sosId]);

@@ -157,8 +157,8 @@ router.get('/:id/latest', responder, async (req, res) => {
       name: user_name,
       sosId: req.params.id,
       emergencyStatus: status,
-      snapshot: true,
-      location: { latitude, longitude, received_at: created_at },
+      snapshot: !location,
+      location: location || (Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude, accuracy: null, received_at: created_at } : null),
     });
   }
   const pref = await dbGet('SELECT contact FROM safety_preferences WHERE user_id=?', [req.tracking.user_id]);

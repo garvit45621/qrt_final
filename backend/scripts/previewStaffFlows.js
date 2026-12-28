@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import { randomBytes } from 'node:crypto';
 process.env.SURAKSHA_DB_PATH = ':memory:';
+delete process.env.DATABASE_URL;
 process.env.SURAKSHA_PREVIEW = '1';
 process.env.SURAKSHA_DEFAULT_COLLEGE = 'Preview campus';
 for (const key of Object.keys(process.env))
@@ -33,6 +34,7 @@ for (const [path, file] of [
   ['darkspots', 'darkspots'],
   ['analytics', 'analytics'],
   ['community', 'community'],
+  ['agnes', 'agnes'],
 ]) {
   const { default: router } = await import(`../routes/${file}.js`);
   app.use(`/api/${path}`, router);
@@ -49,6 +51,11 @@ db.prepare('INSERT INTO sos_locations (sos_id,user_id,latitude,longitude,accurac
   .run(previewSosId, 'verify-student', 13.1332, 77.5670, 8);
 db.prepare("INSERT INTO safety_events (subject,actor,action,note) VALUES (?,?,?,?)")
   .run(previewSosId, 'verify-student', 'triggered', 'Local preview alert. No real emergency or message was sent.');
+db.prepare('INSERT INTO qrt_assignments (id,emergency_id,responder_id,assigned_by,emergency_json,route_json,history_json) VALUES (?,?,?,?,?,?,?)').run(
+  'ASSIGNMENT-PREVIEW-001', previewSosId, 'verify-qrt', 'verify-officer',
+  JSON.stringify({ user_id:'verify-student',user_name:'Preview Student',location_name:'North Library Pathway · Preview SOS',category:'SOS' }),
+  '{}', JSON.stringify([{status:'assigned',at:new Date().toISOString()}]),
+);
 app.get('/api/health', (req, res) => res.json({ status: 'online', isolatedPreview: true }));
 const { attachTrackingSocket } = await import('../services/sosTracking.js');
 const server = app.listen(5006, '127.0.0.1', () => {

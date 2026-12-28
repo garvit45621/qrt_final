@@ -1,4 +1,5 @@
-import pg from 'pg';
+import pg from 'pg/lib/index.js';
+import { hashPassword } from '../security/staffAccess.js';
 
 const { Pool } = pg;
 
@@ -221,7 +222,26 @@ export async function initPostgresSchema() {
       sos_id TEXT PRIMARY KEY,
       token_hash TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS rescue_plans (
+      id TEXT PRIMARY KEY, sos_id TEXT NOT NULL, created_by TEXT NOT NULL,
+      plan_json TEXT NOT NULL, review_status TEXT NOT NULL DEFAULT 'pending',
+      generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS rescue_plans_incident ON rescue_plans(sos_id);
+    CREATE TABLE IF NOT EXISTS campus_waypoints (
+      id TEXT PRIMARY KEY, campus TEXT NOT NULL, name TEXT NOT NULL,
+      latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL,
+      kind TEXT NOT NULL, lumens DOUBLE PRECISION, verified INTEGER NOT NULL DEFAULT 0
+    );
   `);
+
+  // Keep the local QRT demo account available for development environments.
+  await p.query(
+    `INSERT INTO users (id, name, role, passkey, is_demo, disabled, registration_pending)
+     VALUES ($1, $2, $3, $4, 1, 0, 0)
+     ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, passkey=EXCLUDED.passkey, is_demo=1, disabled=0, registration_pending=0`,
+    ['QRT-DEMO-01', 'Demo QRT Responder', 'qrt', hashPassword('qrt123')],
+  );
 
   console.log('[DB] PostgreSQL schema verified.');
   return true;
