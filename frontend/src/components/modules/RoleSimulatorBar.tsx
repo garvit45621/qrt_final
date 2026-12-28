@@ -3,7 +3,7 @@ import { User, Shield, Users, Building, Sparkles, Globe } from 'lucide-react';
 
 import { Language, SUPPORTED_LANGUAGES } from '../../context/LanguageContext';
 
-export type UserRole = 'student' | 'officer' | 'posh' | 'admin' | 'superadmin';
+export type UserRole = 'student' | 'officer' | 'qrt' | 'posh' | 'admin' | 'superadmin';
 export type { Language };
 
 interface RoleSimulatorBarProps {
@@ -22,7 +22,6 @@ export const RoleSimulatorBar: React.FC<RoleSimulatorBarProps> = ({
   const roles: { id: UserRole; label: string; icon: any }[] = [
     { id: 'student', label: 'Student', icon: User },
     { id: 'officer', label: 'Security QRT', icon: Shield },
-    { id: 'posh', label: 'POSH / ICC Lead', icon: Users },
     { id: 'admin', label: 'Admin', icon: Building },
     { id: 'superadmin', label: 'Super Admin', icon: Sparkles },
   ];

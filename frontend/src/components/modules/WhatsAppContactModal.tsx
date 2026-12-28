@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { useDialogFocus } from '../motion/useDialogFocus';
 import {
   MessageSquare,
   Phone,
@@ -42,6 +43,9 @@ export const WhatsAppContactModal: React.FC<WhatsAppContactModalProps> = ({
   initialName,
   initialId,
 }) => {
+  const panel = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  useDialogFocus(isOpen, panel, onClose);
   const [studentName, setStudentName] = useState<string>('Aanya Sharma');
   const [studentId, setStudentId] = useState<string>('BMS-2026-8941');
   const [phoneNumber, setPhoneNumber] = useState<string>('');
@@ -199,16 +203,15 @@ export const WhatsAppContactModal: React.FC<WhatsAppContactModalProps> = ({
     }, 1200);
   };
 
-  if (!isOpen) return null;
-
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-950/75 backdrop-blur-xl overflow-y-auto">
+      {isOpen && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .18 }} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-950/75 backdrop-blur-xl overflow-y-auto">
         <motion.div
+          ref={panel} role="dialog" aria-modal="true" aria-label="WhatsApp configuration" tabIndex={-1}
           initial={{ opacity: 0, scale: 0.94, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 20 }}
-          transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+          transition={{ duration: reduced ? 0 : .24, ease: [.22, 1, .36, 1] }}
           className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-5 sm:p-7 shadow-2xl border border-sand-300 text-espresso-900 space-y-5"
         >
           {/* Subtle Ambient Glowing Gradients at top */}
@@ -522,7 +525,7 @@ export const WhatsAppContactModal: React.FC<WhatsAppContactModalProps> = ({
             </button>
           </div>
         </motion.div>
-      </div>
+      </motion.div>}
     </AnimatePresence>
   );
 };

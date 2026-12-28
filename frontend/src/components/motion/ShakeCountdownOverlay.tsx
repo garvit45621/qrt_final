@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useRef } from 'react';
+import { useDialogFocus } from './useDialogFocus';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Smartphone, X, Radio, AlertTriangle } from 'lucide-react';
 import { useShakeSOS } from '../../context/ShakeSOSContext';
@@ -6,11 +7,14 @@ import { useShakeSOS } from '../../context/ShakeSOSContext';
 export const ShakeCountdownOverlay: React.FC = () => {
   const { isCountingDown, countdownRemaining, cancelCountdown, lastIntensity } =
     useShakeSOS();
+  const panel = useRef<HTMLDivElement>(null);
+  useDialogFocus(isCountingDown, panel, cancelCountdown);
 
   return (
     <AnimatePresence>
       {isCountingDown && countdownRemaining !== null && (
         <motion.div
+          ref={panel} tabIndex={-1}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

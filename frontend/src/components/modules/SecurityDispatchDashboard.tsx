@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useDialogFocus } from '../motion/useDialogFocus';
 import { Shield, AlertTriangle, Clock, MapPin, CheckCircle2, ChevronRight, UserPlus, Phone, Radio, Filter, ArrowUpRight, Navigation, FileText, Copy, Check, ExternalLink, RefreshCw, Trash2, LightbulbOff, Sparkles } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { staffRequest } from '../../api/client';
 import { apiTriggerSOS, apiFetchActiveSOSAlerts, apiResolveSOS, apiClearAllSOS, reverseGeocodeLocation, calculateHaversineDistance, apiFetchIncidents, apiFetchDarkSpots } from '../../api/client';
 
 function formatLocalTimestamp(rawTime?: string): { timeStr: string; fullStr: string; elapsedStr: string } {
@@ -47,53 +49,29 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
   const { t } = useLanguage();
   const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
   const [assignModal, setAssignModal] = useState(false);
+  const [responders, setResponders] = useState<{id: string; name: string}[]>([]);
+  const [responderId, setResponderId] = useState('');
+  const [dispatchError, setDispatchError] = useState('');
+  const [dispatchPending, setDispatchPending] = useState(false);
+  const [savedAssignments, setSavedAssignments] = useState<any[]>([]);
+  const [assignmentError, setAssignmentError] = useState('');
+  useEffect(() => {
+    if (!assignModal) return;
+    staffRequest('/assignments/responders').then(data => { setResponders(data.responders); setResponderId(data.responders[0]?.id || ''); }).catch(error => setDispatchError(error.message));
+  }, [assignModal]);
   const [reportModal, setReportModal] = useState(false);
+  const assignmentPanel = useRef<HTMLDivElement>(null);
+  const reportPanel = useRef<HTMLDivElement>(null);
+  useDialogFocus(assignModal, assignmentPanel, () => setAssignModal(false));
+  useDialogFocus(reportModal, reportPanel, () => setReportModal(false));
   const [copiedReport, setCopiedReport] = useState(false);
 
-  const qrtUnits = [
-    {
-      id: 'u1',
-      name: 'QRT Alpha (Unit #04)',
-      status: 'Available',
-      eta: '90s',
-      officer: 'Officer Vikram S.',
-      originLocation: 'QRT Command Post 1 - Main Gate',
-      originCoords: '13.1310° N, 77.5650° E',
-      originLat: 13.1310,
-      originLng: 77.5650,
-      transitDist: '420 meters',
-    },
-    {
-      id: 'u2',
-      name: 'QRT Bravo (Unit #02)',
-      status: 'Patrol North',
-      eta: '3 mins',
-      officer: 'Officer Ananya M.',
-      originLocation: 'North Campus Library Security Bay',
-      originCoords: '13.1345° N, 77.5682° E',
-      originLat: 13.1345,
-      originLng: 77.5682,
-      transitDist: '780 meters',
-    },
-    {
-      id: 'u3',
-      name: 'QRT Charlie (Unit #07)',
-      status: 'Available',
-      eta: '2 mins',
-      officer: 'Officer Kabir R.',
-      originLocation: 'West Sports Complex Patrol Station',
-      originCoords: '13.1320° N, 77.5640° E',
-      originLat: 13.1320,
-      originLng: 77.5640,
-      transitDist: '550 meters',
-    },
-  ];
-
-  const [assignedUnitObj, setAssignedUnitObj] = useState(qrtUnits[0]);
   const [incidents, setIncidents] = useState<any[]>([]);
 
   // Sync active backend SOS alerts, manual student incidents & dark spots on mount & on interval
   const loadAlerts = async () => {
+    try { const data = await staffRequest('/assignments'); setSavedAssignments(data.assignments); setAssignmentError(''); }
+    catch (error) { setAssignmentError(error instanceof Error ? error.message : 'Assignment refresh failed'); }
     const [fetchedSos, fetchedIncidents, fetchedDarkSpots] = await Promise.all([
       apiFetchActiveSOSAlerts(),
       apiFetchIncidents(),
@@ -330,20 +308,26 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     }
   };
 
-  const handleDispatch = () => {
+  const handleDispatch = async () => {
     if (!selectedIncident) return;
-    const updatedHelpOrigin = `${assignedUnitObj.originLocation} (${assignedUnitObj.originCoords})`;
+    setDispatchPending(true); setDispatchError('');
+    let savedAssignment: any;
+    try { const data = await staffRequest('/assignments', { method: 'POST', body: JSON.stringify({ emergency_id: selectedIncident.id, responder_id: responderId }) }); savedAssignment = data.assignment; }
+    catch (error) { setDispatchError(error instanceof Error ? error.message : 'Dispatch failed'); setDispatchPending(false); return; }
+    setDispatchPending(false);
+    const updatedHelpOrigin = savedAssignment.route?.waypoints?.[0]?.name || 'See Agnes route proposal';
+    const responderName = responders.find(responder => responder.id === responderId)?.name || responderId;
     setIncidents((prev) =>
       prev.map((inc) =>
         inc.id === selectedIncident.id
           ? {
               ...inc,
-              assignedOfficer: `${assignedUnitObj.officer} (${assignedUnitObj.name.split(' ')[0]} ${assignedUnitObj.name.split(' ')[1]})`,
+              assignedOfficer: responderName,
               lifecycle: 'Assigned',
               helpOriginLocation: updatedHelpOrigin,
-              helpOriginName: assignedUnitObj.originLocation,
-              helpOriginCoords: assignedUnitObj.originCoords,
-              transitDistance: `${assignedUnitObj.transitDist} (ETA ${assignedUnitObj.eta})`,
+              helpOriginName: updatedHelpOrigin,
+              helpOriginCoords: 'Agnes proposed origin',
+              transitDistance: 'See Agnes route proposal',
             }
           : inc
       )
@@ -351,12 +335,12 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     if (selectedIncident) {
       setSelectedIncident((prev: any) => ({
         ...prev,
-        assignedOfficer: `${assignedUnitObj.officer} (${assignedUnitObj.name.split(' ')[0]} ${assignedUnitObj.name.split(' ')[1]})`,
+        assignedOfficer: responderName,
         lifecycle: 'Assigned',
         helpOriginLocation: updatedHelpOrigin,
-        helpOriginName: assignedUnitObj.originLocation,
-        helpOriginCoords: assignedUnitObj.originCoords,
-        transitDistance: `${assignedUnitObj.transitDist} (ETA ${assignedUnitObj.eta})`,
+        helpOriginName: updatedHelpOrigin,
+        helpOriginCoords: 'Agnes proposed origin',
+        transitDistance: 'See Agnes route proposal',
       }));
     }
     setAssignModal(false);
@@ -408,6 +392,12 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
   return (
     <div className="space-y-8">
       {/* Operational summary */}
+      <section className="loading-surface" aria-label="Saved QRT response progress">
+        <h2 className="text-xl font-bold mb-4">QRT response progress</h2>
+        {assignmentError && <p role="alert">{assignmentError}</p>}
+        {!assignmentError && !savedAssignments.length && <p>No saved assignments yet.</p>}
+        <div className="grid gap-3">{savedAssignments.map(assignment => <div className="flex justify-between gap-4 flex-wrap border-b py-3" key={assignment.id}><div><strong>{assignment.emergency_id}</strong><p>{assignment.emergency.location_name} · {assignment.responder_id}</p></div><span className="qrt-status">{assignment.status.replace('_', ' ')}</span></div>)}</div>
+      </section>
       <section className="ops-summary" aria-label="Incident summary">
         <div className="ops-metric">
           <span className="ops-metric-icon"><Radio size={20}/></span>
@@ -662,46 +652,31 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
       {/* QRT Unit Dispatch Modal */}
       {assignModal && selectedIncident && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-sand-300 shadow-warm-lg space-y-5">
+          <div ref={assignmentPanel} role="dialog" aria-modal="true" aria-label="Dispatch QRT Responder" tabIndex={-1} className="workspace-dialog bg-white rounded-3xl max-w-md w-full p-6 border border-sand-300 shadow-warm-lg space-y-5">
             <div className="flex items-start justify-between">
               <div>
                 <span className="font-mono text-xs font-bold text-terracotta-600">{selectedIncident.id}</span>
                 <h3 className="font-serif text-xl font-bold text-espresso-900">Dispatch QRT Responder</h3>
                 <p className="text-xs text-espresso-500 mt-0.5">Select active unit to calculate Help Origin telemetry</p>
               </div>
-              <button onClick={() => setAssignModal(false)} className="text-espresso-400 font-bold">
+              <button aria-label="Close assignment dialog" onClick={() => setAssignModal(false)} className="text-espresso-400 font-bold">
                 ✕
               </button>
             </div>
 
             <div className="space-y-3">
-              <label className="text-xs font-bold text-espresso-800 block">Select Responder Base & Unit</label>
-              {qrtUnits.map((u) => (
-                <button
-                  type="button"
-                  key={u.id}
-                  onClick={() => setAssignedUnitObj(u)}
-                  className={`w-full p-3.5 rounded-2xl border text-left flex flex-col gap-1 text-xs transition-colors ${
-                    assignedUnitObj.id === u.id
-                      ? 'border-terracotta-500 bg-terracotta-50'
-                      : 'border-sand-200 bg-sand-50 hover:bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="font-bold text-espresso-900">{u.name}</div>
-                    <span className="font-mono font-bold text-terracotta-600">ETA {u.eta}</span>
-                  </div>
-                  <div className="text-[11px] text-espresso-600">{u.officer} • Status: {u.status}</div>
-                  <div className="text-[10px] text-emerald-700 font-mono flex items-center gap-1 bg-emerald-50 p-1.5 rounded-lg border border-emerald-200">
-                    <Navigation className="w-3 h-3 shrink-0" />
-                    <span>Origin Base: {u.originLocation}</span>
-                  </div>
-                </button>
-              ))}
+              <label htmlFor="assigned-responder">Authorized responder</label>
+              <select id="assigned-responder" className="w-full p-3 border rounded-xl" value={responderId} onChange={event => setResponderId(event.target.value)}>
+                {!responders.length && <option value="">No provisioned responders</option>}
+                {responders.map(responder => <option key={responder.id} value={responder.id}>{responder.name} ({responder.id})</option>)}
+              </select>
+              {dispatchError && <p role="alert">{dispatchError}</p>}
+              <p className="text-xs">Agnes generates a route proposal when this assignment is saved. Review campus conditions before dispatch.</p>
             </div>
 
             <button
               onClick={handleDispatch}
+              disabled={dispatchPending || !responderId}
               className="w-full py-3 bg-espresso-900 text-white rounded-2xl text-xs font-bold hover:bg-terracotta-600 transition-colors shadow-warm-md"
             >
               Confirm Tactical Dispatch & Record Help Origin
@@ -713,7 +688,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
       {/* Help Origin Audit Report Modal */}
       {reportModal && selectedIncident && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 border border-sand-300 shadow-warm-lg space-y-5">
+          <div ref={reportPanel} role="dialog" aria-modal="true" aria-label="Help origin report" tabIndex={-1} className="workspace-dialog bg-white rounded-3xl max-w-xl w-full p-6 border border-sand-300 shadow-warm-lg space-y-5">
             <div className="flex items-start justify-between border-b border-sand-200 pb-4">
               <div>
                 <span className="font-mono text-xs font-bold text-terracotta-600">{selectedIncident.id}</span>
@@ -721,7 +696,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   {t('dispatch.report_title', 'Official SOS Dispatch & Help Origin Audit Report')}
                 </h3>
               </div>
-              <button onClick={() => setReportModal(false)} className="text-espresso-400 font-bold">
+              <button aria-label="Close report dialog" onClick={() => setReportModal(false)} className="text-espresso-400 font-bold">
                 ✕
               </button>
             </div>

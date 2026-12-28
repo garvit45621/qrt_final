@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { AlertOctagon, PhoneCall, ShieldAlert, X, MapPin, Radio, CheckCircle2, Navigation, MessageSquare, Sparkles } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { useLanguage } from '../../context/LanguageContext';
 import { apiTriggerSOS, apiAcousticThreatTriage, calculateHaversineDistance, getSavedWhatsAppNumber, getSavedStudentProfile, formatDisplayPhone } from '../../api/client';
 
@@ -12,6 +11,30 @@ interface SOSLiquidTakeoverProps {
 
 export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, onClose }) => {
   const { t } = useLanguage();
+  const reduced = useReducedMotion();
+  const panel = useRef<HTMLDivElement>(null);
+  const dispatchedForOpen = useRef(false);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const [dispatchState, setDispatchState] = useState<'sending' | 'received' | 'failed'>('sending');
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeRef.current();
+      if (event.key !== 'Tab') return;
+      const controls = panel.current?.querySelectorAll<HTMLElement>('button, a[href]');
+      if (!controls?.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel.current)) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = overflow; document.removeEventListener('keydown', onKey); previous?.focus(); };
+  }, [isOpen]);
   const [countdown, setCountdown] = useState(5);
   const [isTriggered, setIsTriggered] = useState(false);
   const [liveLocationText, setLiveLocationText] = useState<string>('Acquiring live GPS coordinates...');
@@ -36,7 +59,11 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
 
   // Instantly trigger WhatsApp & SMS SOS dispatch + Agnes Acoustic Triage on overlay open
   useEffect(() => {
+    if (!isOpen) { dispatchedForOpen.current = false; return; }
+    if (dispatchedForOpen.current) return;
+    dispatchedForOpen.current = true;
     if (isOpen) {
+      setDispatchState('sending');
       setIsTriggered(true);
       setCountdown(0);
       setWaFailed(false);
@@ -104,12 +131,14 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
           setAgnesSafeHaven(res.agnesGuidance.action);
         }
         if (!res?.dispatchAlerts) {
+          setDispatchState('failed');
           setWaFailed(true);
           setWaStatusText('Server unreachable — tap WhatsApp App below');
           setSmsFailed(true);
           setSmsStatusText('Server unreachable — tap SMS App below');
           return;
         }
+        setDispatchState('received');
         const waMsg = res?.dispatchAlerts?.whatsapp || '';
         const smsMsg = res?.dispatchAlerts?.sms || '';
         const recipient = res?.dispatchAlerts?.recipient || targetPhone;
@@ -143,13 +172,12 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
           );
         }
       }).catch(() => {
+        setDispatchState('failed');
         setWaFailed(true);
         setWaStatusText('Network error — tap WhatsApp App below');
         setSmsFailed(true);
         setSmsStatusText('Network error — tap SMS App below');
       });
-
-      confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
 
       // Fast GPS acquisition
       if (navigator.geolocation) {
@@ -178,11 +206,12 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
   return (
     <AnimatePresence>
       <motion.div
-        initial={{ opacity: 0, scale: 0.3, borderRadius: '100%' }}
-        animate={{ opacity: 1, scale: 1, borderRadius: '0%' }}
-        exit={{ opacity: 0, scale: 0.2, borderRadius: '100%' }}
-        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-        className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-crimson-600 text-white overflow-hidden p-6 select-none"
+        ref={panel} role="dialog" aria-modal="true" aria-labelledby="sos-title" tabIndex={-1}
+        initial={false}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: reduced ? 0 : .15 }}
+        className="sos-takeover fixed inset-0 flex flex-col items-center bg-crimson-600 text-white p-6"
       >
         {/* Radiating Ripple Pulse Rings */}
         <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
@@ -204,7 +233,7 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
             onClick={onClose}
             className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 backdrop-blur-md rounded-full text-white text-xs font-bold transition-all border border-white/20 shadow-lg"
           >
-            <X className="w-4 h-4" /> {t('sos.cancel_btn', 'Cancel SOS (False Alarm)')}
+            <X className="w-4 h-4" /> Close status
           </button>
         </div>
 
@@ -242,7 +271,7 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
             </>
           ) : (
             <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
+              initial={false}
               animate={{ scale: 1, opacity: 1 }}
               className="flex flex-col items-center"
             >
@@ -250,12 +279,12 @@ export const SOSLiquidTakeover: React.FC<SOSLiquidTakeoverProps> = ({ isOpen, on
                 <CheckCircle2 className="w-12 h-12" />
               </div>
 
-              <h2 className="font-serif text-3xl md:text-4xl font-bold mb-2">Distress Signal Transmitted</h2>
+              <h2 id="sos-title" aria-live="polite" className="font-serif text-3xl md:text-4xl font-bold mb-2">{dispatchState === 'sending' ? 'Sending emergency alert' : dispatchState === 'received' ? 'Emergency alert received' : 'Unable to confirm delivery'}</h2>
               <div className="mb-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-bold tracking-wide text-amber-100">
                 <Radio className="w-3.5 h-3.5 text-amber-300" /> Trigger Source: {triggerSource}
               </div>
               <p className="text-sm text-white/90 mb-8 max-w-md">
-                Tactical QRT Unit #04 & POSH Safety Lead notified. Stay calm, stay in a safe location if possible.
+                Stay in a safe location if possible. Check the delivery status below. Closing this screen does not cancel an alert already sent.
               </p>
 
               {/* Real-Time Live Telemetry Box */}

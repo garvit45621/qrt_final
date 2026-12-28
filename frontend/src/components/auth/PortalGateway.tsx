@@ -4,10 +4,11 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { AnimatedIntro, RotatingPhrase } from './ReferenceMotion';
 import { UserRole } from '../modules/RoleSimulatorBar';
 import { Language, useLanguage } from '../../context/LanguageContext';
-import { checkServerHealth } from '../../api/client';
+import { checkServerHealth, apiLogin } from '../../api/client';
 import { SurakshaMark } from '../SurakshaMark';
+import { SafetyBridge } from '../motion/SafetyBridge';
 
-export type FeatureDestination = 'dispatch' | 'community' | 'posh' | 'admin';
+export type FeatureDestination = 'dispatch' | 'community' | 'admin';
 
 interface PortalGatewayProps {
   onLogin: (role: UserRole, userDetails: { name: string; id: string }, destination?: FeatureDestination) => void;
@@ -16,15 +17,15 @@ interface PortalGatewayProps {
 }
 
 const workspaces = [
-  { role: 'officer' as const, title: 'Security operations', description: 'Monitor alerts and coordinate responses.', icon: Radio, user: { name: 'Officer Vikram Singh', id: 'QRT-ALPHA-04' } },
-  { role: 'posh' as const, title: 'Committee workspace', description: 'Review confidential committee cases.', icon: Scale, user: { name: 'Dr. Sunita Deshmukh', id: 'ICC-CHAIR-01' } },
-  { role: 'admin' as const, title: 'Campus administration', description: 'Manage prevention and campus oversight.', icon: Building2, user: { name: 'Admin Estates', id: 'ESTATES-DIR-09' } },
+  { role: 'superadmin' as const, title: 'System Admin', description: 'Manage users, permissions and settings.', icon: ShieldCheck, user: { name: '', id: '' } },
+  { role: 'qrt' as const, title: 'QRT Responder', description: 'Respond to assigned emergencies.', icon: ShieldAlert, user: { name: '', id: '' } },
+  { role: 'officer' as const, title: 'Security Officer', description: 'Monitor alerts and coordinate responses.', icon: Radio, user: { name: '', id: '' } },
+  { role: 'admin' as const, title: 'Estates Admin', description: 'Manage prevention and campus oversight.', icon: Building2, user: { name: '', id: '' } },
 ];
 
 const features = [
   { title: 'Emergency response', description: 'Monitor SOS alerts and coordinate incident response from the security workspace.', icon: ShieldAlert, role: 'officer', destination: 'dispatch' as const, tone: 'blue' },
   { title: 'Community watch', description: 'Review community reports and follow up on campus safety concerns.', icon: Users, role: 'officer', destination: 'community' as const, tone: 'teal' },
-  { title: 'Confidential case review', description: 'Review committee cases and manage the associated inquiry workflow.', icon: Scale, role: 'posh', destination: 'posh' as const, tone: 'violet' },
   { title: 'Risk prevention', description: 'Review infrastructure hazards, safety trends and prevention actions.', icon: MapPinned, role: 'admin', destination: 'admin' as const, tone: 'amber' },
 ];
 
@@ -136,8 +137,23 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
   const [destination, setDestination] = useState<FeatureDestination | undefined>();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [online, setOnline] = useState<boolean | null>(null);
+  const [staffId, setStaffId] = useState('');
+  const [password, setPassword] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const signIn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSigningIn(true); setLoginError('');
+    const result = await apiLogin(selected.role, { id: staffId, passkey: password });
+    setSigningIn(false);
+    if (!result.success) { setLoginError(result.error); return; }
+    setPassword('');
+    onLogin(result.user.role, result.user, destination);
+  };
   const featureSection = useRef<HTMLElement>(null);
   const [navCompact, setNavCompact] = useState(false);
+  const [featureNavActive, setFeatureNavActive] = useState(false);
+  const [featureIndex, setFeatureIndex] = useState(0);
   const featureTrack = useRef<HTMLDivElement>(null);
   const scrollFeatures = (direction: number) => {
     const track = featureTrack.current;
@@ -187,7 +203,18 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
       }
       const section = featureSection.current;
       const track = featureTrack.current;
-      if (!section || !track || window.innerWidth < 901 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (!section || !track) return;
+      const sectionTop = section.getBoundingClientRect().top;
+      setFeatureNavActive(window.innerWidth > 900 && sectionTop < window.innerHeight * .3 && sectionTop + section.offsetHeight > window.innerHeight);
+      if (window.innerWidth < 901 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        section.style.setProperty('--heading-reveal', '1');
+        track.querySelectorAll<HTMLElement>('.feature-card').forEach(card => {
+          card.style.setProperty('--card-reveal', '1');
+          card.style.setProperty('--card-rise', '0px');
+          card.style.setProperty('--card-tilt', '0deg');
+        });
+        return;
+      }
       const distance = section.offsetHeight - window.innerHeight;
       const top = section.getBoundingClientRect().top;
       const entrance = Math.max(0, Math.min(1, (window.innerHeight - top) / (window.innerHeight * .86)));
@@ -199,15 +226,19 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
         card.style.setProperty('--card-tilt', ((1 - reveal) * (index % 2 ? 8 : -8)) + 'deg');
       });
       const progress = Math.max(0, Math.min(1, -top / Math.max(1, distance)));
+      setFeatureIndex(Math.round(progress * (features.length - 1)));
       track.scrollLeft = progress * (track.scrollWidth - track.clientWidth);
     };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    motionPreference.addEventListener('change', onScroll);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
     update();
     return () => {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      motionPreference.removeEventListener('change', onScroll);
       cancelAnimationFrame(frame);
     };
   }, []);
@@ -219,6 +250,7 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
           <div className="brand-lockup"><span className="brand-mark"><SurakshaMark size={34}/></span><span><strong>Suraksha</strong><small>Campus safety platform</small></span></div>
           <a className="hero-nav-link" href="#features">How it works</a>
           <a className="hero-nav-link" href="#workflows">Workspaces</a>
+          {featureNavActive && <span className="nav-feature-progress" aria-hidden="true">{features.map((feature, index) => <i className={index === featureIndex ? 'active' : ''} key={feature.title}/>)}</span>}
           <label className="language-control"><Globe size={16}/><select aria-label="Language" value={currentLang} onChange={e => onLangChange(e.target.value as Language)}>{languages.map(l => <option key={l.id} value={l.id}>{l.native}</option>)}</select><ChevronDown size={14}/></label>
           <a className="nav-action" href="#personnel-access">Personnel access</a>
         </header>
@@ -241,6 +273,20 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
         </div>
         <div className="feature-grid" id="feature-track" ref={featureTrack} tabIndex={0}
           role="region" aria-label="Scrollable platform features"
+          onFocusCapture={event => {
+            const card = (event.target as HTMLElement).closest<HTMLElement>('.feature-card');
+            const track = featureTrack.current;
+            const section = featureSection.current;
+            if (!card || !track || !section) return;
+            const left = card.offsetLeft - (track.firstElementChild as HTMLElement).offsetLeft;
+            const maxScroll = track.scrollWidth - track.clientWidth;
+            if (window.innerWidth > 900 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              const progress = Math.min(1, left / Math.max(1, maxScroll));
+              window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top + progress * (section.offsetHeight - window.innerHeight), behavior: 'instant' });
+            } else {
+              track.scrollTo({ left, behavior: 'instant' });
+            }
+          }}
           onKeyDown={event => {
             if (event.target !== event.currentTarget) return;
             if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -250,7 +296,7 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
           }}>
           {features.map(({ title, description, icon: Icon, role, destination: target, tone }, index) => (
             <article className={'feature-card feature-' + tone} key={title}>
-              <FeatureArtwork index={index}/>
+              <FeatureArtwork index={target === 'admin' ? 3 : index}/>
               <div className="feature-body">
                 <h3><Icon size={20} strokeWidth={2.1}/>{title}</h3><p>{description}</p>
                 <button type="button" className="feature-link" onClick={() => {
@@ -264,10 +310,11 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
         </div>
         </div>
       </section>
+      <SafetyBridge/>
       <section className="workflow-section" id="workflows">
-        <div className="workflow-title"><span>BUILT AROUND YOUR ROLE</span><h2>One campus.<br/>A connected response.</h2><p>Dedicated tools for security teams, committee members and campus administrators.</p></div>
+        <div className="workflow-title"><span>BUILT AROUND YOUR ROLE</span><h2>One campus.<br/>A connected response.</h2><p>Dedicated tools for security teams, responders and campus administrators.</p></div>
         <div className="workflow-cards">
-          {workspaces.map((workspace, index) => {
+          {workspaces.filter(workspace => ['officer', 'qrt', 'admin'].includes(workspace.role)).map((workspace, index) => {
             const Icon = workspace.icon;
             return <motion.a initial={{ y: reduceMotion ? 0 : 160, opacity: reduceMotion ? 1 : 0, rotate: reduceMotion ? 0 : (index - 1) * 18 }} whileInView={{ y: 0, opacity: 1, rotate: reduceMotion ? 0 : [-7, 4, 8][index] }} viewport={{ amount: .15 }} transition={{ duration: .85, delay: index * .13, ease: [.22, 1, .36, 1] }} whileHover={reduceMotion ? undefined : { y: -14, rotate: 0, scale: 1.025 }} className={'workflow-card workflow-card-' + index} href="#personnel-access" key={workspace.role} onClick={() => { setSelected(workspace); setDestination(undefined); }}>
               <Icon size={38}/><span>0{index + 1}</span><h3>{workspace.title}</h3><p>{workspace.description}</p><strong>Explore workspace <ArrowUpRight size={16}/></strong>
@@ -293,13 +340,18 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
             })}
           </div>
           {destination && <p className="selected-feature-note">Selected feature: {features.find(f => f.destination === destination)?.title}</p>}
-          <button className="primary-action" onClick={() => onLogin(selected.role, selected.user, destination)}>Open demo workspace <ArrowRight size={18}/></button>
-          <p className="demo-note"><LockKeyhole size={15}/> Demo access · Connect an identity provider for secure sign-in.</p>
+          <form className="staff-login-form" onSubmit={signIn}>
+            <label htmlFor="staff-id">Staff ID</label><input id="staff-id" autoComplete="username" required value={staffId} onChange={event => setStaffId(event.target.value)}/>
+            <label htmlFor="staff-password">Password</label><input id="staff-password" type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/>
+            {loginError && <p role="alert">{loginError}</p>}
+            <button className="primary-action" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'} <ArrowRight size={18}/></button>
+          </form>
+          <p className="demo-note"><LockKeyhole size={15}/> Use the staff account issued by your administrator.</p>
         </section>
         <aside className="access-info">
           <span className="access-info-icon"><ShieldCheck size={28}/></span>
           <h3>Personnel workspace</h3>
-          <p>Choose the workspace for your responsibilities. This preview uses demo access.</p>
+          <p>Choose your assigned role and sign in with your staff credentials.</p>
           <div className="connection-status"><span className={online ? 'status-dot online' : 'status-dot'}/>{online === null ? 'Checking connection' : online ? 'Backend connected' : 'Backend offline'}</div>
         </aside>
       </main>
@@ -307,10 +359,9 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
         <h2>A little more clarity.</h2><p>Before you enter the workspace.</p>
         <div className="faq-list">
           {[
-            ['Who is this website for?', 'The web workspace is designed for security personnel, committee members and campus administrators.'],
+            ['Who is this website for?', 'The web workspace is designed for security personnel, responders and campus administrators.'],
             ['What can security personnel do?', 'Review incoming incident reports, coordinate response assignments and follow community safety concerns.'],
-            ['Where do committee members work?', 'Select Committee workspace to review the committee case workflow.'],
-            ['Is this a production login?', 'The current workspace uses demo access. Production identity verification is still pending.'],
+            ['How do I get staff access?', 'Ask your campus administrator to issue a staff account for your assigned role.'],
           ].map(([question, answer], index) => <div className={'animated-faq' + (openFaq === index ? ' expanded' : '')} key={question}>
             <button type="button" aria-expanded={openFaq === index} aria-controls={'faq-answer-' + index} onClick={() => setOpenFaq(openFaq === index ? null : index)}><span aria-hidden="true">{openFaq === index ? '−' : '+'}</span>{question}</button>
             <motion.div id={'faq-answer-' + index} initial={false} animate={{ height: openFaq === index ? 'auto' : 0, opacity: openFaq === index ? 1 : 0 }} transition={{ duration: reduceMotion ? 0 : .35 }} style={{ overflow: 'hidden' }} inert={openFaq !== index}><p>{answer}</p></motion.div>

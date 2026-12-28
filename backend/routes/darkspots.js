@@ -1,5 +1,6 @@
 import express from 'express';
 import db from '../db.js';
+import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 
 const router = express.Router();
 
@@ -44,7 +45,7 @@ router.post('/', (req, res) => {
 });
 
 // PATCH /api/darkspots/:id/clear - Mark dark spot resolved
-router.patch('/:id/clear', (req, res) => {
+router.patch('/:id/clear', authenticateStaff, allowRoles('admin'), (req, res) => {
   const { id } = req.params;
   try {
     const stmt = db.prepare('UPDATE dark_spots SET status = ?, lumens = 100 WHERE id = ?');

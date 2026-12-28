@@ -1,7 +1,28 @@
 // Suraksha API Client
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+let staffToken: string | null = null;
+export function clearStaffSession() {
+  const token = staffToken;
+  staffToken = null;
+  if (token) void globalThis.fetch(`${BASE_URL}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+}
+const fetch: typeof globalThis.fetch = (input, init) => {
+  if (staffToken && String(input).startsWith(`${BASE_URL}/api/`)) {
+    const headers = new Headers(init?.headers);
+    headers.set('Authorization', `Bearer ${staffToken}`);
+    return globalThis.fetch(input, { ...init, headers });
+  }
+  return globalThis.fetch(input, init);
+};
 
 // Reverse Geocoding Helper via OpenStreetMap Nominatim
+export async function staffRequest(path: string, init?: RequestInit) {
+  const response = await fetch(`${BASE_URL}/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
 export async function reverseGeocodeLocation(lat: number, lng: number): Promise<string> {
   try {
     const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`, {
@@ -94,7 +115,7 @@ export async function checkServerHealth() {
 }
 
 // 2. Auth Login
-export async function apiLogin(role: string, userDetails: { name: string; id: string }) {
+export async function apiLogin(role: string, userDetails: { name?: string; id: string; passkey?: string }) {
   try {
     const res = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
@@ -102,12 +123,15 @@ export async function apiLogin(role: string, userDetails: { name: string; id: st
       body: JSON.stringify({ role, ...userDetails }),
     });
     if (res.ok) {
-      return await res.json();
+      const data = await res.json();
+      staffToken = data.token;
+      return data;
     }
+    return { success: false, error: (await res.json()).error || 'Sign-in failed' };
   } catch (err) {
     console.warn('[API Client] Server unreachable, using local state fallback');
   }
-  return { success: true, user: { role, ...userDetails }, token: `offline-token-${Date.now()}` };
+  return { success: false, error: 'Cannot reach the server. Try again when connected.' };
 }
 
 // --- WhatsApp Emergency Contact Storage & Helpers ---
@@ -431,10 +455,10 @@ export async function apiCreateIncident(payload: IncidentPayload) {
     if (res.ok) {
       return await res.json();
     }
+    return { success: false, error: (await res.json()).error || 'Report could not be submitted' };
   } catch (err) {
-    console.warn('[API Client] Server offline, incident saved locally');
+    return { success: false, error: 'Cannot reach the server. Your report has not been submitted. Please try again.' };
   }
-  return { success: true, incident: { id: `CASE-${Date.now().toString().slice(-4)}`, ...payload } };
 }
 
 // 5. Fetch Active Incidents

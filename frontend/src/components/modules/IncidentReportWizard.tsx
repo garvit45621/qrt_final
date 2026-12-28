@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Shield, Eye, Lock, MapPin, Upload, AlertTriangle, CheckCircle2, ChevronRight, ChevronLeft, FileText, Sparkles, UserCheck } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { apiAgnesPoshTriage, apiCreateIncident } from '../../api/client';
+import { apiCreateIncident } from '../../api/client';
 
 interface IncidentReportWizardProps {
   onComplete: () => void;
@@ -11,7 +10,7 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
   const [step, setStep] = useState(1);
 
   // Form State
-  const [category, setCategory] = useState('Sexual Harassment / POSH');
+  const [category, setCategory] = useState('General safety concern');
   const [identityTier, setIdentityTier] = useState<'anonymous' | 'confidential' | 'identified'>('confidential');
   const [locationBuilding, setLocationBuilding] = useState('Library Block');
   const [locationBlock, setLocationBlock] = useState('Rear North Corridor');
@@ -21,26 +20,14 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
   const [files, setFiles] = useState<{ name: string; size: string; type: string }[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [caseReference, setCaseReference] = useState('');
   const [agnesTriage, setAgnesTriage] = useState<any | null>(null);
   const [loadingAgnes, setLoadingAgnes] = useState(false);
 
-  useEffect(() => {
-    if (step === 4) {
-      setLoadingAgnes(true);
-      apiAgnesPoshTriage({
-        category,
-        location: `${locationBuilding} - ${locationBlock}`,
-        description: description || `${category} incident reported at ${locationBuilding}`,
-        witnesses,
-      }).then((res) => {
-        if (res?.triage) setAgnesTriage(res.triage);
-        setLoadingAgnes(false);
-      });
-    }
-  }, [step, category, locationBuilding, locationBlock, description, witnesses]);
 
   const categories = [
-    { id: 'posh', label: 'Sexual Harassment (POSH)', icon: Shield, desc: 'Unwelcome advances, inappropriate remarks, statutory ICC jurisdiction' },
     { id: 'stalking', label: 'Stalking & Following', icon: Eye, desc: 'Persistent trailing, unwanted physical or digital surveillance' },
     { id: 'assault', label: 'Physical Assault', icon: AlertTriangle, desc: 'Direct physical violence, forced physical boundary violation' },
     { id: 'verbal', label: 'Verbal Harassment & Intimidation', icon: FileText, desc: 'Abusive language, coercion, hostile environment creation' },
@@ -81,14 +68,18 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiCreateIncident({
+    if (submitting) return;
+    setSubmitting(true); setSubmitError('');
+    const result = await apiCreateIncident({
       category,
       location: `${locationBuilding} (${locationBlock})`,
       description: agnesTriage?.redacted_text || description || `${category} reported via Suraksha Wizard`,
       anonymous: identityTier === 'anonymous',
     });
+    setSubmitting(false);
+    if (!result.success) { setSubmitError(result.error || 'Report could not be submitted'); return; }
+    setCaseReference(result.incident.id);
     setSubmitted(true);
-    confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
   };
 
   if (submitted) {
@@ -100,7 +91,7 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
 
         <div>
           <span className="font-mono text-xs font-bold text-terracotta-600 uppercase tracking-widest">
-            Case Reference: #SRK-2026-9923
+            Case Reference: {caseReference}
           </span>
           <h2 className="font-serif text-3xl font-bold text-espresso-900 mt-1">Report Encrypted & Lodged</h2>
           <p className="text-sm text-espresso-600 mt-2 max-w-md mx-auto">
@@ -119,7 +110,7 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
             </span>
           </div>
           <p className="text-xs text-espresso-700">
-            <strong>Automated Routing Triggered:</strong> Case dispatched to POSH Presiding Officer & Security QRT Lead. SLA countdown clock initiated (2-hour initial assessment mandate).
+            <strong>Automated Routing Triggered:</strong> Report submitted for review by the authorized campus safety team.
           </p>
         </div>
 
@@ -135,6 +126,7 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
 
   return (
     <div className="bg-white rounded-3xl p-6 md:p-8 border border-sand-300 shadow-warm-lg max-w-3xl mx-auto space-y-8">
+      {submitError && <p role="alert">{submitError}</p>}
       {/* Wizard Progress Header */}
       <div className="flex items-center justify-between border-b border-sand-200 pb-4">
         <div>
@@ -232,14 +224,14 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
             >
               <div className="flex items-center justify-between mb-1">
                 <span className="font-serif text-base font-bold text-espresso-900 flex items-center gap-2">
-                  <Lock className="w-5 h-5 text-emerald-600" /> Tier 2: Confidential (Recommended for POSH)
+                  <Lock className="w-5 h-5 text-emerald-600" /> Tier 2: Confidential
                 </span>
                 <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                   Statutory Protection
                 </span>
               </div>
               <p className="text-xs text-espresso-600">
-                Identity is stored in zero-knowledge encrypted vault. Only the appointed ICC/POSH Committee Lead can access contact details for inquiry update.
+                Limit identifying details to those necessary for campus safety review.
               </p>
             </button>
 
@@ -358,13 +350,13 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
                 <strong>Identified Risk Factors:</strong> Category ({category}), Night-time/Pathway proximity indicators.
               </div>
               <div>
-                <strong>Suggested Response Workflow:</strong> {agnesTriage?.posh_section || 'Immediate Statutory Committee review & Priority QRT Patrol.'}
+                <strong>Suggested Response Workflow:</strong> Campus safety review.
               </div>
             </div>
 
             {loadingAgnes ? (
               <div className="p-3 rounded-xl bg-white border border-sand-200 text-[11px] font-mono text-espresso-500">
-                Running Agnes AI DPDP Act 2023 PII redaction & POSH statutory classification...
+                Preparing safety review...
               </div>
             ) : (
               agnesTriage && (
@@ -473,9 +465,10 @@ export const IncidentReportWizard: React.FC<IncidentReportWizardProps> = ({ onCo
           <button
             type="button"
             onClick={handleSubmit}
+            disabled={submitting}
             className="px-8 py-3 text-xs font-bold text-white bg-terracotta-500 hover:bg-terracotta-600 rounded-xl transition-colors shadow-warm-md"
           >
-            Submit Encrypted Incident Report
+            {submitting ? 'Submitting report…' : 'Submit incident report'}
           </button>
         )}
       </div>

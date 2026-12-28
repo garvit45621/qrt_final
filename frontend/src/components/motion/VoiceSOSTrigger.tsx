@@ -17,6 +17,7 @@ export const VoiceSOSTrigger: React.FC<VoiceSOSTriggerProps> = ({ onTriggerSOS }
   const audioContextRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const audioLevelRef = useRef<number>(72);
+  const triggered = useRef(false);
 
   const runAcousticTriage = async (transcriptText: string, peakDb: number, description: string) => {
     setTriageLoading(true);
@@ -43,6 +44,8 @@ export const VoiceSOSTrigger: React.FC<VoiceSOSTriggerProps> = ({ onTriggerSOS }
 
   useEffect(() => {
     let recognition: any = null;
+    let stream: MediaStream | null = null;
+    let disposed = false;
 
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -80,7 +83,10 @@ export const VoiceSOSTrigger: React.FC<VoiceSOSTriggerProps> = ({ onTriggerSOS }
             ];
 
             const matched = triggerKeywords.find((phrase) => transcript.includes(phrase));
-            if (matched) {
+            if (matched && !triggered.current) {
+              triggered.current = true;
+              setIsListening(false);
+              try { sessionStorage.setItem('suraksha_sos_trigger_source', 'Voice SOS'); } catch {}
               console.log('[Voice SOS] Emergency trigger phrase matched:', matched);
               setMatchedPhrase(matched);
               const measuredDb = Math.max(74, Math.min(98, 45 + Math.round(audioLevelRef.current * 0.5)));
@@ -113,7 +119,9 @@ export const VoiceSOSTrigger: React.FC<VoiceSOSTriggerProps> = ({ onTriggerSOS }
       }
 
       // 2. Audio Level Decibel Meter (Web Audio API)
-      navigator.mediaDevices?.getUserMedia({ audio: true }).then((stream) => {
+      navigator.mediaDevices?.getUserMedia({ audio: true }).then((capturedStream) => {
+        if (disposed) { capturedStream.getTracks().forEach(track => track.stop()); return; }
+        stream = capturedStream;
         const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
         audioContextRef.current = audioCtx;
         const analyser = audioCtx.createAnalyser();
@@ -135,7 +143,11 @@ export const VoiceSOSTrigger: React.FC<VoiceSOSTriggerProps> = ({ onTriggerSOS }
     }
 
     return () => {
+      disposed = true;
+      stream?.getTracks().forEach(track => track.stop());
       if (recognition) {
+        recognition.onend = null;
+        recognition.onresult = null;
         try {
           recognition.stop();
         } catch (e) {}
@@ -150,6 +162,7 @@ export const VoiceSOSTrigger: React.FC<VoiceSOSTriggerProps> = ({ onTriggerSOS }
   }, [isListening, onTriggerSOS]);
 
   const toggleListening = () => {
+    triggered.current = false;
     setIsListening((prev) => !prev);
     setMatchedPhrase(null);
   };

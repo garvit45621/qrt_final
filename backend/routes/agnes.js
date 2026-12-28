@@ -1,5 +1,6 @@
 import express from 'express';
 import db from '../db.js';
+import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import {
   generateAgnesRescuePlan,
   runBaselineDispatch,
@@ -14,6 +15,7 @@ import {
 } from '../services/agnesService.js';
 
 const router = express.Router();
+router.use('/posh-triage', (req, res) => res.status(410).json({ error: 'This module has been removed' }));
 
 // Helper to fetch live darkspots from DB if none provided
 function getLiveDarkSpots() {
@@ -50,7 +52,7 @@ router.get('/status', (req, res) => {
 });
 
 // POST /api/agnes/rescue-plan - Synthesize Agnes AI Tactical Rescue Plan
-router.post('/rescue-plan', async (req, res) => {
+router.post('/rescue-plan', authenticateStaff, allowRoles('officer'), async (req, res) => {
   try {
     const { incident, darkSpots, qrtUnits } = req.body;
     const targetIncident = incident || {
@@ -72,7 +74,7 @@ router.post('/rescue-plan', async (req, res) => {
 });
 
 // POST /api/agnes/compare-baseline - Compare Agnes AI vs. Baseline side-by-side
-router.post('/compare-baseline', async (req, res) => {
+router.post('/compare-baseline', authenticateStaff, allowRoles('officer'), async (req, res) => {
   try {
     const { incident, darkSpots, qrtUnits } = req.body;
     const targetIncident = incident || {
@@ -94,7 +96,7 @@ router.post('/compare-baseline', async (req, res) => {
 });
 
 // GET /api/agnes/benchmarks - Run standard reproducible benchmark suite across 5 scenarios
-router.get('/benchmarks', async (req, res) => {
+router.get('/benchmarks', authenticateStaff, allowRoles('officer'), async (req, res) => {
   try {
     const benchmarkData = await runStandardBenchmarkSuite();
     return res.json({ success: true, benchmark: benchmarkData });
@@ -152,17 +154,6 @@ router.post('/safewalk-plan', async (req, res) => {
     const { origin, destination } = req.body;
     const plan = await generateSafeWalkEscortPlan(origin, destination, getLiveDarkSpots());
     return res.json({ success: true, plan });
-  } catch (error) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-// POST /api/agnes/posh-triage - Run DPDP PII Redaction & POSH Act 2013 Statutory Triage
-router.post('/posh-triage', async (req, res) => {
-  try {
-    const { description, category, location, witnesses } = req.body;
-    const triage = await triagePoshIncidentWithAgnes({ description, category, location, witnesses });
-    return res.json({ success: true, triage });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }

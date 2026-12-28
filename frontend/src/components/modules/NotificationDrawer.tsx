@@ -1,13 +1,37 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Bell, Radio, AlertTriangle, CheckCircle2, Shield, X, Clock } from 'lucide-react';
 
 interface NotificationDrawerProps {
+  userRole?: string;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose }) => {
-  if (!isOpen) return null;
+export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose, userRole }) => {
+  const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeRef.current();
+      if (event.key !== 'Tab') return;
+      const controls = panel.current?.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]');
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel.current)) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = overflow; previous?.focus(); };
+  }, [isOpen]);
 
   const notifications = [
     {
@@ -26,26 +50,18 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
       read: false,
       desc: 'Risk score elevated to 78 (High Severity) based on darkness factor.',
     },
-    {
-      id: 'n-3',
-      title: 'POSH Committee Encrypted Note Logged',
-      time: '3 hours ago',
-      type: 'posh',
-      read: true,
-      desc: 'Dr. Sunita Deshmukh logged statutory notice update.',
-    },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-espresso-900/40 backdrop-blur-xs">
-      <div className="w-full max-w-sm bg-white h-full p-6 border-l border-sand-300 shadow-warm-lg flex flex-col justify-between animate-in slide-in-from-right duration-300">
+    <AnimatePresence>{isOpen && <motion.div className="notification-backdrop fixed inset-0 z-50 flex justify-end bg-espresso-900/40 backdrop-blur-xs" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .2 }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <motion.div ref={panel} role="dialog" aria-modal="true" aria-labelledby="notification-title" tabIndex={-1} initial={{ x: reduced ? 0 : 24 }} animate={{ x: 0 }} exit={{ x: reduced ? 0 : 24 }} transition={{ duration: reduced ? 0 : .24 }} className="notification-panel w-full max-w-sm bg-white h-full p-6 border-l border-sand-300 shadow-warm-lg flex flex-col justify-between">
         <div>
           <div className="flex items-center justify-between border-b border-sand-200 pb-4 mb-4">
             <div className="flex items-center gap-2">
               <Bell className="w-5 h-5 text-terracotta-500" />
-              <h3 className="font-serif text-xl font-bold text-espresso-900">Notifications Stream</h3>
+              <h3 id="notification-title" className="font-serif text-xl font-bold text-espresso-900">Notifications</h3>
             </div>
-            <button onClick={onClose} className="text-espresso-400 hover:text-espresso-900 font-bold">
+            <button aria-label="Close notifications" onClick={onClose} className="text-espresso-400 hover:text-espresso-900 font-bold">
               ✕
             </button>
           </div>
@@ -74,7 +90,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
         >
           Close Drawer
         </button>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>}</AnimatePresence>
   );
 };

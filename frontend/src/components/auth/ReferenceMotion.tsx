@@ -15,11 +15,11 @@ function IntroWord({ word, index, total, progress }: { word: string; index: numb
 export function RotatingPhrase() {
   const [index, setIndex] = useState(0);
   const reduce = useReducedMotion();
-  const phrases = ['security teams', 'committee members', 'campus administrators'];
+  const phrases = ['security teams', 'QRT responders', 'campus administrators'];
   useEffect(() => {
     if (reduce) return;
     const timer = window.setInterval(() => setIndex(i => (i + 1) % phrases.length), 3000);
     return () => clearInterval(timer);
   }, [reduce]);
-  return <p>A dedicated workspace for <span className="rotating-phrase"><AnimatePresence mode="wait" initial={false}><motion.strong key={index} initial={{ y: 16, opacity: 0, filter: 'blur(5px)' }} animate={{ y: 0, opacity: 1, filter: 'blur(0px)' }} exit={{ y: -16, opacity: 0, filter: 'blur(5px)' }} transition={{ duration: .35 }}>{phrases[index]}.</motion.strong></AnimatePresence></span></p>;
+  return <p>A dedicated workspace for <span className="rotating-phrase"><AnimatePresence mode="wait" initial={false}><motion.strong key={index} initial={reduce ? false : { y: 16, opacity: 0, filter: 'blur(5px)' }} animate={{ y: 0, opacity: 1, filter: 'blur(0px)' }} exit={reduce ? { opacity: 1 } : { y: -16, opacity: 0, filter: 'blur(5px)' }} transition={{ duration: reduce ? 0 : .35 }}>{phrases[index]}.</motion.strong></AnimatePresence></span></p>;
 }

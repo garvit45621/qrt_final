@@ -3,10 +3,13 @@ import express from 'express';
 import cors from 'cors';
 import { initDatabase } from './db.js';
 import authRoutes from './routes/auth.js';
+import assignmentRoutes from './routes/assignments.js';
+import staffRoutes from './routes/staff.js';
+import maintenanceRoutes from './routes/maintenance.js';
+import { authenticateStaff, allowRoles } from './security/staffAccess.js';
 import sosRoutes from './routes/sos.js';
 import incidentRoutes from './routes/incidents.js';
 import darkspotRoutes from './routes/darkspots.js';
-import poshRoutes from './routes/posh.js';
 import analyticsRoutes from './routes/analytics.js';
 import communityRoutes from './routes/community.js';
 import agnesRoutes from './routes/agnes.js';
@@ -26,14 +29,17 @@ initBaileysIfLinked();
 
 // API Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/assignments', assignmentRoutes);
+app.use('/api/staff', staffRoutes);
+app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/sos', sosRoutes);
 app.use('/api/incidents', incidentRoutes);
 app.use('/api/darkspots', darkspotRoutes);
-app.use('/api/posh', poshRoutes);
+app.use('/api/posh', (req, res) => res.status(410).json({ error: 'This module has been removed' }));
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/community', communityRoutes);
 app.use('/api/agnes', agnesRoutes);
-app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/whatsapp', authenticateStaff, allowRoles('superadmin'), whatsappRoutes);
 
 // Health Check Endpoint
 app.get('/api/health', (req, res) => {

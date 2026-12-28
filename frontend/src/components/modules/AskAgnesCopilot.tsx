@@ -18,7 +18,7 @@ interface ChatMessage {
 const QUICK_QUESTIONS = [
   'Safest lit route to Hostel right now?',
   'Which dark spots are active on campus?',
-  'How does POSH anonymity protect me?',
+  'How do I report an infrastructure hazard?',
   'How do Voice SOS & WhatsApp alerts work?',
 ];
 
@@ -35,7 +35,7 @@ export const AskAgnesCopilot: React.FC<AskAgnesCopilotProps> = ({ userRole }) =>
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'agnes',
-      text: 'Hi! I am Agnes AI, your Suraksha campus safety copilot. Ask me about illuminated SafeWalk routes, active dark spots, POSH privacy, or emergency SOS.',
+      text: 'Hi! I am Agnes AI, your Suraksha campus safety copilot. Ask me about illuminated SafeWalk routes, active dark spots, infrastructure hazards, or emergency SOS.',
       waypoints: ['Solar Blue-Light Emergency Station #01', 'QRT Command Base #1 - Main Gate'],
     },
   ]);
@@ -164,7 +164,7 @@ export const AskAgnesCopilot: React.FC<AskAgnesCopilotProps> = ({ userRole }) =>
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Agnes about safe routes, darkspots, POSH..."
+                placeholder="Ask Agnes about safe routes or campus hazards..."
                 className="flex-1 px-3 py-2 rounded-xl bg-white border border-sand-300 text-xs text-espresso-900 focus:outline-none focus:border-emerald-500"
               />
               <button

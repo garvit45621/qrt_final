@@ -1,7 +1,9 @@
 import express from 'express';
 import db from '../db.js';
+import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 
 const router = express.Router();
+router.use(authenticateStaff, allowRoles('superadmin', 'officer', 'admin'));
 
 // GET /api/analytics/summary - Get live campus safety summary metrics
 router.get('/summary', (req, res) => {

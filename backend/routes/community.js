@@ -1,5 +1,6 @@
 import express from 'express';
 import db from '../db.js';
+import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 
 const router = express.Router();
 
@@ -143,7 +144,7 @@ router.post('/report', (req, res) => {
 });
 
 // PATCH /api/community/:id/verify - Officer / POSH / Admin verification & action workflow
-router.patch('/:id/verify', (req, res) => {
+router.patch('/:id/verify', authenticateStaff, allowRoles('officer'), (req, res) => {
   const { id } = req.params;
   const { verification_update, status, action_role } = req.body;
 

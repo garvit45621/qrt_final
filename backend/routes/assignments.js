@@ -1,0 +1,57 @@
+import express from 'express';
+import { randomUUID } from 'node:crypto';
+import db from '../db.js';
+import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
+import { deterministicPhysicalRescueSolver } from '../services/agnesService.js';
+
+db.exec(`CREATE TABLE IF NOT EXISTS qrt_assignments (
+  id TEXT PRIMARY KEY, emergency_id TEXT NOT NULL, responder_id TEXT NOT NULL,
+  assigned_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'assigned',
+  emergency_json TEXT NOT NULL, route_json TEXT NOT NULL, history_json TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`);
+const router = express.Router();
+router.use(authenticateStaff, allowRoles('officer', 'qrt'));
+const present = row => ({ ...row, emergency: JSON.parse(row.emergency_json), route: JSON.parse(row.route_json), history: JSON.parse(row.history_json), emergency_json: undefined, route_json: undefined, history_json: undefined });
+router.get('/responders', allowRoles('officer'), (req, res) => {
+  res.json({ responders: db.prepare("SELECT id, name FROM users WHERE role = 'qrt' AND disabled = 0 AND passkey LIKE 'scrypt:%'").all() });
+});
+router.get('/', (req, res) => {
+  const rows = req.staff.role === 'qrt'
+    ? db.prepare('SELECT * FROM qrt_assignments WHERE responder_id = ? ORDER BY created_at DESC').all(req.staff.id)
+    : db.prepare('SELECT * FROM qrt_assignments ORDER BY created_at DESC').all();
+  res.json({ assignments: rows.map(present) });
+});
+router.post('/', allowRoles('officer'), (req, res) => {
+  const { emergency_id, responder_id } = req.body;
+  const responder = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'qrt' AND disabled = 0 AND passkey LIKE 'scrypt:%'").get(responder_id || '');
+  if (!responder) return res.status(400).json({ error: 'Choose an authorized responder' });
+  const incident = db.prepare('SELECT * FROM sos_alerts WHERE id = ?').get(emergency_id || '') || db.prepare('SELECT * FROM incidents WHERE id = ?').get(emergency_id || '');
+  if (!incident) return res.status(404).json({ error: 'Emergency not found' });
+  if (/posh|icc|harass|stalking|sexual/i.test(`${incident.committee || ''} ${incident.category || ''}`)) return res.status(403).json({ error: 'Confidential cases cannot be dispatched through this workspace' });
+  if (db.prepare("SELECT id FROM qrt_assignments WHERE emergency_id = ? AND status NOT IN ('rejected', 'resolved')").get(emergency_id)) return res.status(409).json({ error: 'This emergency already has an active responder assignment' });
+  const emergency = { id: incident.id, location_name: incident.location_name || incident.location, latitude: incident.latitude, longitude: incident.longitude, category: incident.category || 'SOS' };
+  const route = deterministicPhysicalRescueSolver(emergency, db.prepare('SELECT * FROM dark_spots').all());
+  const id = randomUUID();
+  const history = [{ status: 'assigned', actor: req.staff.id, at: new Date().toISOString() }];
+  db.prepare('INSERT INTO qrt_assignments (id, emergency_id, responder_id, assigned_by, emergency_json, route_json, history_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, emergency_id, responder_id, req.staff.id, JSON.stringify(emergency), JSON.stringify(route), JSON.stringify(history));
+  db.prepare("UPDATE sos_alerts SET assigned_unit = ? WHERE id = ?").run(responder_id, emergency_id);
+  db.prepare("UPDATE incidents SET assigned_officer = ?, status = 'Assigned' WHERE id = ?").run(responder_id, emergency_id);
+  res.status(201).json({ assignment: present(db.prepare('SELECT * FROM qrt_assignments WHERE id = ?').get(id)) });
+});
+const transitions = { assigned: ['accepted', 'rejected'], accepted: ['en_route'], en_route: ['arrived'], arrived: ['resolved'], rejected: [], resolved: [] };
+router.patch('/:id/status', allowRoles('qrt'), (req, res) => {
+  const row = db.prepare('SELECT * FROM qrt_assignments WHERE id = ? AND responder_id = ?').get(req.params.id, req.staff.id);
+  if (!row) return res.status(404).json({ error: 'Assignment not found' });
+  const status = req.body.status;
+  if (!transitions[row.status]?.includes(status)) return res.status(409).json({ error: 'Invalid response status transition' });
+  const history = [...JSON.parse(row.history_json), { status, actor: req.staff.id, at: new Date().toISOString() }];
+  const result = db.prepare('UPDATE qrt_assignments SET status = ?, history_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = ?').run(status, JSON.stringify(history), row.id, row.status);
+  if (!result.changes) return res.status(409).json({ error: 'Assignment changed. Refresh and try again.' });
+  if (status === 'resolved') {
+    db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ?").run(row.emergency_id);
+    db.prepare("UPDATE incidents SET status = 'Resolved', status_step = 5 WHERE id = ?").run(row.emergency_id);
+  }
+  res.json({ assignment: present(db.prepare('SELECT * FROM qrt_assignments WHERE id = ?').get(row.id)) });
+});
+export default router;

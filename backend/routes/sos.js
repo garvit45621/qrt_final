@@ -1,10 +1,15 @@
 import express from 'express';
 import db from '../db.js';
+import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import twilio from 'twilio';
 import { deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
 import { isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
 
 const router = express.Router();
+router.use((req, res, next) => {
+  if (req.method === 'POST' && req.path === '/trigger') return next();
+  return authenticateStaff(req, res, () => allowRoles('officer')(req, res, next));
+});
 
 // Helper to initialize Twilio client safely
 function getTwilioClient() {

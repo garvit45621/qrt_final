@@ -5,7 +5,7 @@ import { TiltCard } from '../motion/TiltCard';
 export const SafetyAnalyticsHub: React.FC = () => {
   const categoryBreakdown = [
     { label: 'Unsafe Infrastructure / Dark Spot', count: 42, pct: 35, color: 'bg-terracotta-500' },
-    { label: 'Sexual Harassment / POSH', count: 28, pct: 23, color: 'bg-crimson-500' },
+    { label: 'Personal safety reports', count: 28, pct: 23, color: 'bg-crimson-500' },
     { label: 'Stalking & Following', count: 21, pct: 17, color: 'bg-ochre-500' },
     { label: 'Cyber Harassment / Threats', count: 18, pct: 15, color: 'bg-espresso-700' },
     { label: 'Bullying & Ragging', count: 11, pct: 10, color: 'bg-emerald-500' },
@@ -21,6 +21,7 @@ export const SafetyAnalyticsHub: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      <p className="rounded-xl border border-sand-300 p-4 text-sm text-espresso-700">Illustrative analytics: these charts and performance figures use sample values. Use verified campus data before making operational decisions.</p>
       {/* Executive Metrics Overview */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <TiltCard>

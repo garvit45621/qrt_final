@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Footprints,
   Sparkles,
@@ -12,7 +12,7 @@ import {
   StopCircle,
   Play,
 } from 'lucide-react';
-import { apiGetSafeWalkPlan, apiTriggerSOS, getSavedStudentProfile, getSavedWhatsAppNumber } from '../../api/client';
+import { apiGetSafeWalkPlan } from '../../api/client';
 
 interface AgnesSafeWalkCardProps {
   onTriggerSOS: () => void;
@@ -34,6 +34,7 @@ export const AgnesSafeWalkCard: React.FC<AgnesSafeWalkCardProps> = ({ onTriggerS
   const [plan, setPlan] = useState<any | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
   const [completedMessage, setCompletedMessage] = useState<string | null>(null);
+  const escalated = useRef(false);
 
   useEffect(() => {
     if (!isWalking) return;
@@ -42,20 +43,6 @@ export const AgnesSafeWalkCard: React.FC<AgnesSafeWalkCardProps> = ({ onTriggerS
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          setIsWalking(false);
-          const profile = getSavedStudentProfile();
-          apiTriggerSOS({
-            user_name: profile.name,
-            user_id: profile.id,
-            latitude: plan?.checkpoint?.lat || 13.1338,
-            longitude: plan?.checkpoint?.lng || 77.5675,
-            location_name: `Agnes SafeWalk Missed Check-In (${origin} → ${destination})`,
-            transit_distance: `${plan?.total_distance_meters || 340}m corridor`,
-            target_phone: getSavedWhatsAppNumber(),
-            agnes_context: `SafeWalk Heartbeat Timeout after missed check-in along ${origin} → ${destination}. Auto-escalated by Agnes AI.`,
-            safe_haven: plan?.checkpoint?.name,
-          });
-          onTriggerSOS();
           return 0;
         }
         return prev - 1;
@@ -64,6 +51,13 @@ export const AgnesSafeWalkCard: React.FC<AgnesSafeWalkCardProps> = ({ onTriggerS
 
     return () => clearInterval(timer);
   }, [isWalking, origin, destination, plan, onTriggerSOS]);
+  useEffect(() => {
+    if (secondsLeft !== 0 || !plan || escalated.current) return;
+    escalated.current = true;
+    setIsWalking(false);
+    try { sessionStorage.setItem('suraksha_sos_trigger_source', `SafeWalk missed check-in (${origin} → ${destination})`); } catch {}
+    onTriggerSOS();
+  }, [secondsLeft, plan, origin, destination, onTriggerSOS]);
 
   const handleStartSafeWalk = async () => {
     setIsLoading(true);
@@ -71,6 +65,7 @@ export const AgnesSafeWalkCard: React.FC<AgnesSafeWalkCardProps> = ({ onTriggerS
     const res = await apiGetSafeWalkPlan(origin, destination);
     if (res?.plan) {
       setPlan(res.plan);
+      escalated.current = false;
       setSecondsLeft(30);
       setIsWalking(true);
     }
@@ -87,7 +82,7 @@ export const AgnesSafeWalkCard: React.FC<AgnesSafeWalkCardProps> = ({ onTriggerS
 
   const handleEndWalk = () => {
     setIsWalking(false);
-    setCompletedMessage('SafeWalk completed! Agnes logged your safe arrival and terminated check-in telemetry.');
+    setCompletedMessage('SafeWalk ended. Your check-in timer has stopped.');
     setTimeout(() => setCompletedMessage(null), 5000);
   };
 

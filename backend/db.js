@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const dbPath = path.join(__dirname, 'database.sqlite');
+const dbPath = process.env.SURAKSHA_DB_PATH || path.join(__dirname, 'database.sqlite');
 const db = new Database(dbPath);
 
 // Enable WAL mode for performance
@@ -25,6 +25,7 @@ export function initDatabase() {
     )
   `);
 
+  if (!db.pragma('table_info(users)').some(column => column.name === 'disabled')) db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0');
   // 2. SOS Alerts Table
   db.exec(`
     CREATE TABLE IF NOT EXISTS sos_alerts (
@@ -172,7 +173,6 @@ export function initDatabase() {
     const insertUser = db.prepare('INSERT INTO users (id, name, role, passkey) VALUES (?, ?, ?, ?)');
     insertUser.run('BMS-2026-8941', 'Aanya Sharma', 'student', 'pass123');
     insertUser.run('QRT-ALPHA-04', 'Officer Vikram S.', 'officer', 'badge123');
-    insertUser.run('ICC-DESHMUKH-KEY', 'Dr. Sunita Deshmukh', 'posh', 'posh123');
     insertUser.run('ADM-ESTATES-09', 'Estate Office Admin', 'admin', 'admin123');
     insertUser.run('SUPER-GOV-01', 'Platform Super Admin', 'superadmin', 'super123');
 
@@ -232,14 +232,6 @@ export function initDatabase() {
     insertDarkSpot.run('DS-101', 'North Library Pathway', 'North Campus', 12, 'High', 'Pending Clearance', 'Broken overhead lamp fixture causing dark corridor after 20:00.');
     insertDarkSpot.run('DS-102', 'Engineering Block B Rear Parking', 'South Block', 25, 'Medium', 'Under Maintenance', 'Vegetation covering floodlight sensor.');
     insertDarkSpot.run('DS-103', 'Hostel Block 3 Entry Gate', 'West Campus', 45, 'Low', 'Resolved', 'Luminance restored with new high-lumen solar LED fixture.');
-
-    // Seed POSH Case
-    const insertPOSH = db.prepare(`
-      INSERT INTO posh_cases (id, case_code, category, status, mandate_days_left, confidential_level, encrypted_notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    insertPOSH.run('POSH-0412', 'POSH-ACT-2026-0412', 'Workplace Harassment Inquiry', 'Active Inquiry', 74, 'Strict Committee Confidential', 'Evidence vault validated under statutory 90-day compliance mandate.');
 
     // Seed Metrics
     const insertMetrics = db.prepare(`
