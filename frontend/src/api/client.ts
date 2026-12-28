@@ -115,7 +115,7 @@ export async function checkServerHealth() {
 }
 
 // 2. Auth Login
-export async function apiLogin(role: string, userDetails: { name?: string; id: string; passkey?: string }) {
+export async function apiLogin(role: string | undefined, userDetails: { name?: string; id: string; passkey?: string }) {
   try {
     const res = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',

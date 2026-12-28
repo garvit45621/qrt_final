@@ -1,5 +1,11 @@
 # Suraksha design and motion inventory
 
+Current account forms: staff role selection appears on signup with profile details. Login asks only for ID and password. Requested roles require System Admin approval before access. This supersedes earlier notes about choosing a role at login or omitting it from signup.
+
+Account access now has separate `/login`, `/signup` and `/forgot-password` screens. Login asks only for ID and password, with the server selecting the authorized role. Signup collects profile and college/contact details, then waits for System Admin approval. Password recovery uses SMS verification. See ACCOUNT_ACCESS.md for provider configuration and legacy-account limitations. This supersedes the earlier login workspace selector.
+
+Personnel access now opens a dedicated `/login` page. The landing page no longer contains a workspace selector or credential form. Feature/workspace links preselect the appropriate role on login; successful sign-in opens `/workspace`, and sign-out returns to `/login`. The sign-in page reuses the existing palette and responsive controls, with native keyboard-accessible role radios and a home link.
+
 Current default palette follows the live UMANO reference: hero orange #FF692E, hero ink #140906, dark sections #0A0D12, paper #FAFAFA, navigation #F5F5F5, body ink #181D27, muted text #535862 and warm artwork #EDE7DB. Colors were read from rendered reference elements. Suraksha's supplied logo and semantic emergency red remain distinct. Added UMANO orange to the local palette switcher and migrated its preference key so old teal selections do not override the new default. Browser confirmed the exact hero background/text, paper and dark-section values. Build passes.
 
 Latest user direction: POSH Committee was removed entirely from the active website. The role, portal, landing feature, navigation, notifications and report-flow references were removed. Four staff roles remain. Existing complaint records are retained as inaccessible legacy records; the old module API returns 410 rather than transferring confidential records to other roles. Prior committee implementation and verification notes below are historical.

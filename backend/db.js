@@ -26,6 +26,14 @@ export function initDatabase() {
   `);
 
   if (!db.pragma('table_info(users)').some(column => column.name === 'disabled')) db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0');
+  if (!db.pragma('table_info(users)').some(column => column.name === 'college_name')) db.exec('ALTER TABLE users ADD COLUMN college_name TEXT');
+  for (const column of ['mobile', 'email']) {
+    if (!db.pragma('table_info(users)').some(item => item.name === column)) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
+  }
+  if (!db.pragma('table_info(users)').some(column => column.name === 'registration_pending')) db.exec('ALTER TABLE users ADD COLUMN registration_pending INTEGER NOT NULL DEFAULT 0');
+  if (!db.pragma('table_info(users)').some(column => column.name === 'is_demo')) db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_mobile_unique ON users(mobile) WHERE mobile IS NOT NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email IS NOT NULL');
   // 2. SOS Alerts Table
   db.exec(`
     CREATE TABLE IF NOT EXISTS sos_alerts (
@@ -295,6 +303,21 @@ export function initDatabase() {
       'student',
       'Facilities Team: Motion sensor and dual high-lumen solar LED replace completed. Area luminance restored.'
     );
+  }
+
+  // Preserve the original reference records while keeping them out of live workspaces.
+  for (const table of ['sos_alerts', 'incidents', 'dark_spots', 'community_watch', 'safety_metrics']) {
+    if (!db.pragma(`table_info(${table})`).some(column => column.name === 'demo_only')) db.exec(`ALTER TABLE ${table} ADD COLUMN demo_only INTEGER NOT NULL DEFAULT 0`);
+  }
+  db.prepare("UPDATE sos_alerts SET demo_only = 1 WHERE user_id = 'BMS-2026-8941'").run();
+  for (const [table, ids] of [
+    ['incidents', ['CASE-2026-8941', 'CASE-2026-8712']],
+    ['dark_spots', ['DS-101', 'DS-102', 'DS-103']],
+    ['community_watch', ['CW-201', 'CW-202', 'CW-203']],
+    ['safety_metrics', ['METRIC-01']],
+  ]) {
+    const mark = db.prepare(`UPDATE ${table} SET demo_only = 1 WHERE id = ?`);
+    for (const id of ids) mark.run(id);
   }
 
   console.log('[DB] Database tables ready.');

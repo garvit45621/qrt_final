@@ -2,6 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
+import { demoMode } from '../security/demoData.js';
 import { deterministicPhysicalRescueSolver } from '../services/agnesService.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS qrt_assignments (
@@ -14,20 +15,23 @@ const router = express.Router();
 router.use(authenticateStaff, allowRoles('officer', 'qrt'));
 const present = row => ({ ...row, emergency: JSON.parse(row.emergency_json), route: JSON.parse(row.route_json), history: JSON.parse(row.history_json), emergency_json: undefined, route_json: undefined, history_json: undefined });
 router.get('/responders', allowRoles('officer'), (req, res) => {
+  if (demoMode(req)) return res.json({ responders: [] });
   res.json({ responders: db.prepare("SELECT id, name FROM users WHERE role = 'qrt' AND disabled = 0 AND passkey LIKE 'scrypt:%'").all() });
 });
 router.get('/', (req, res) => {
   const rows = req.staff.role === 'qrt'
     ? db.prepare('SELECT * FROM qrt_assignments WHERE responder_id = ? ORDER BY created_at DESC').all(req.staff.id)
-    : db.prepare('SELECT * FROM qrt_assignments ORDER BY created_at DESC').all();
+    : db.prepare('SELECT a.* FROM qrt_assignments a JOIN users u ON u.id = a.assigned_by WHERE u.is_demo = ? ORDER BY a.created_at DESC').all(demoMode(req) ? 1 : 0);
   res.json({ assignments: rows.map(present) });
 });
 router.post('/', allowRoles('officer'), (req, res) => {
+  if (demoMode(req)) return res.status(403).json({ error: 'The reference workspace is read-only for emergency dispatch.' });
   const { emergency_id, responder_id } = req.body;
   const responder = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'qrt' AND disabled = 0 AND passkey LIKE 'scrypt:%'").get(responder_id || '');
   if (!responder) return res.status(400).json({ error: 'Choose an authorized responder' });
   const incident = db.prepare('SELECT * FROM sos_alerts WHERE id = ?').get(emergency_id || '') || db.prepare('SELECT * FROM incidents WHERE id = ?').get(emergency_id || '');
   if (!incident) return res.status(404).json({ error: 'Emergency not found' });
+  if (Boolean(incident.demo_only) !== demoMode(req)) return res.status(404).json({ error: 'Emergency not found' });
   if (/posh|icc|harass|stalking|sexual/i.test(`${incident.committee || ''} ${incident.category || ''}`)) return res.status(403).json({ error: 'Confidential cases cannot be dispatched through this workspace' });
   if (db.prepare("SELECT id FROM qrt_assignments WHERE emergency_id = ? AND status NOT IN ('rejected', 'resolved')").get(emergency_id)) return res.status(409).json({ error: 'This emergency already has an active responder assignment' });
   const emergency = { id: incident.id, location_name: incident.location_name || incident.location, latitude: incident.latitude, longitude: incident.longitude, category: incident.category || 'SOS' };

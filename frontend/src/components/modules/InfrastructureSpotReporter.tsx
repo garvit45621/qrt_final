@@ -3,44 +3,7 @@ import { LightbulbOff, EyeOff, Lock, AlertTriangle, ThumbsUp, Send, CheckCircle2
 import { apiReportDarkSpot, apiFetchDarkSpots } from '../../api/client';
 
 export const InfrastructureSpotReporter: React.FC = () => {
-  const [hazards, setHazards] = useState<any[]>([
-    {
-      id: 'HAZ-101',
-      title: 'Broken LED Fixtures & Complete Darkness',
-      category: 'Broken Lights',
-      location: 'North Library Rear Pathway',
-      upvotes: 18,
-      userVoted: false,
-      status: 'Routed to Facilities Ops',
-      assignedTeam: 'Electrical Maintenance Div B',
-      severity: 'high',
-      date: '2 hours ago',
-    },
-    {
-      id: 'HAZ-102',
-      title: 'Overgrown Tree Foliage Blocking Dome CCTV Lens',
-      category: 'Broken CCTV / Vision Block',
-      location: 'Science Complex West Gate',
-      upvotes: 11,
-      userVoted: true,
-      status: 'In Progress',
-      assignedTeam: 'Horticulture & Security Systems',
-      severity: 'medium',
-      date: '5 hours ago',
-    },
-    {
-      id: 'HAZ-103',
-      title: 'Broken Latch Lock on Women’s Restroom Ground Floor',
-      category: 'Broken Locks',
-      location: 'Student Union Main Hall',
-      upvotes: 24,
-      userVoted: false,
-      status: 'Scheduled Repair',
-      assignedTeam: 'Carpentry & Estate Office',
-      severity: 'critical',
-      date: '1 day ago',
-    },
-  ]);
+  const [hazards, setHazards] = useState<any[]>([]);
 
   // Form input
   const [newTitle, setNewTitle] = useState('');
@@ -57,21 +20,15 @@ export const InfrastructureSpotReporter: React.FC = () => {
           title: ds.title || 'Unlit Corridor Area',
           category: ds.title?.includes('CCTV') ? 'Broken CCTV / Vision Block' : ds.title?.includes('Lock') ? 'Broken Locks' : 'Broken Lights',
           location: ds.location || 'Campus Rear Ground',
-          upvotes: 1,
-          userVoted: true,
+          upvotes: ds.upvotes_count ?? 0,
+          userVoted: false,
           status: ds.status || 'Pending Clearance',
-          assignedTeam: 'Estate & Infrastructure Dispatch',
+          assignedTeam: ds.assigned_team || 'Unassigned',
           severity: (ds.severity || 'high').toLowerCase(),
           date: ds.reported_at ? new Date(ds.reported_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
         }));
 
-        setHazards((prev) => {
-          const combined = [...mapped];
-          prev.forEach((p) => {
-            if (!combined.some((c) => c.id === p.id)) combined.push(p);
-          });
-          return combined;
-        });
+        setHazards(mapped);
       }
     }
     loadDarkSpots();

@@ -1,13 +1,14 @@
 import express from 'express';
 import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
+import { demoMode } from '../security/demoData.js';
 
 const router = express.Router();
 
 // GET /api/incidents - List all incidents
 router.get('/', authenticateStaff, allowRoles('officer', 'admin'), (req, res) => {
   try {
-    const rawIncidents = db.prepare('SELECT * FROM incidents ORDER BY created_at DESC').all();
+    const rawIncidents = db.prepare('SELECT * FROM incidents WHERE demo_only = ? ORDER BY created_at DESC').all(demoMode(req) ? 1 : 0);
     const visible = rawIncidents.filter(inc => {
       const confidential = /posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`);
       if (confidential) return false;
@@ -48,8 +49,8 @@ router.post('/', (req, res) => {
 
   try {
     const stmt = db.prepare(`
-      INSERT INTO incidents (id, category, location, description, date_reported, status, status_step, sla_remaining, assigned_officer, committee, timeline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO incidents (id, category, location, description, date_reported, status, status_step, sla_remaining, assigned_officer, committee, timeline, demo_only)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -63,7 +64,8 @@ router.post('/', (req, res) => {
       sla_remaining,
       assigned_officer,
       committee,
-      JSON.stringify(timeline)
+      JSON.stringify(timeline),
+      demoMode(req) ? 1 : 0
     );
 
     return res.status(201).json({

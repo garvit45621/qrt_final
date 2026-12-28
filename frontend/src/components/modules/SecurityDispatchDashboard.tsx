@@ -43,9 +43,10 @@ function formatLocalTimestamp(rawTime?: string): { timeStr: string; fullStr: str
 
 interface SecurityDispatchDashboardProps {
   onNavigateToAgnes?: () => void;
+  demoMode?: boolean;
 }
 
-export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps> = ({ onNavigateToAgnes }) => {
+export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps> = ({ onNavigateToAgnes, demoMode = false }) => {
   const { t } = useLanguage();
   const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
   const [assignModal, setAssignModal] = useState(false);
@@ -86,21 +87,21 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
             title: `Active SOS Distress Signal - ${alert.user_name}`,
             category: 'SOS Distress Signal',
             severity: 'critical',
-            location: alert.location_name || 'Campus Yelahanka Gate 2 (13.1332° N, 77.5670° E)',
-            helpOriginLocation: alert.help_origin_location || 'QRT Command Base #1 - Main Gate (13.1310° N, 77.5650° E)',
-            helpOriginName: (alert.help_origin_location || 'QRT Command Base #1 - Main Gate').split('(')[0].trim(),
+            location: alert.location_name || 'Location not provided',
+            helpOriginLocation: alert.help_origin_location || 'Not assigned',
+            helpOriginName: (alert.help_origin_location || 'Not assigned').split('(')[0].trim(),
             helpOriginCoords: alert.help_origin_location?.includes('(')
               ? alert.help_origin_location.split('(')[1].replace(')', '')
-              : '13.1310° N, 77.5650° E',
-            transitDistance: alert.transit_distance || '420 meters (ETA 90s)',
+              : 'Not available',
+            transitDistance: alert.transit_distance || 'Not calculated',
             time: timeData.timeStr,
             rawCreatedAt: alert.created_at,
             slaCountdown: timeData.elapsedStr,
             slaBreached: false,
             lifecycle: alert.status || 'Active Dispatch',
-            assignedOfficer: alert.assigned_unit || 'Officer Vikram S. (QRT Alpha)',
-            caller: `Student (${alert.user_name || 'Aanya Sharma'})`,
-            aiScore: 99,
+            assignedOfficer: alert.assigned_unit || 'Unassigned',
+            caller: alert.user_name ? `Student (${alert.user_name})` : 'Student',
+            aiScore: demoMode ? 99 : null,
             notes: 'Real SOS emergency telemetry received from live trigger device.',
           };
         })
@@ -117,16 +118,16 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
             location: inc.location || 'Campus Main Grounds',
             helpOriginLocation: 'Student Safety Portal App (Manual Filing)',
             helpOriginName: 'Student Safety Portal App',
-            helpOriginCoords: '13.1332° N, 77.5670° E',
+            helpOriginCoords: 'Not available',
             transitDistance: 'N/A (Student Reported Incident)',
             time: timeData.timeStr,
             rawCreatedAt: inc.created_at || inc.date_reported,
             slaCountdown: inc.sla_remaining || '24h 00m',
             slaBreached: false,
             lifecycle: inc.status || 'In Investigation',
-            assignedOfficer: inc.assigned_officer || 'Dispatch Lead QRT',
-            caller: inc.anonymous ? 'Anonymous Student' : 'Student (Verified ID)',
-            aiScore: 88,
+            assignedOfficer: inc.assigned_officer || 'Unassigned',
+            caller: inc.anonymous ? 'Anonymous Student' : 'Student report',
+            aiScore: demoMode ? 88 : null,
             notes: inc.description || 'Student manually filed incident report via Suraksha app.',
           };
         })
@@ -143,16 +144,16 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
             location: ds.location || 'Campus Rear Ground',
             helpOriginLocation: 'Campus Infrastructure Hazard Monitoring',
             helpOriginName: 'Campus Estate & Electrical Dispatch',
-            helpOriginCoords: '13.1332° N, 77.5670° E',
-            transitDistance: 'Maintenance Dispatch Needed',
+            helpOriginCoords: 'Not available',
+            transitDistance: demoMode ? 'Maintenance Dispatch Needed' : 'Not calculated',
             time: timeData.timeStr,
             rawCreatedAt: ds.reported_at,
-            slaCountdown: '12h 00m',
+            slaCountdown: demoMode ? '12h 00m' : 'Not available',
             slaBreached: false,
             lifecycle: ds.status || 'Pending Clearance',
-            assignedOfficer: 'Campus Electrical Maintenance Div',
+            assignedOfficer: demoMode ? 'Campus Electrical Maintenance Div' : 'Unassigned',
             caller: 'Campus Infrastructure Report',
-            aiScore: 82,
+            aiScore: demoMode ? 82 : null,
             notes: ds.description || `Low light area reported (Lumens: ${ds.lumens || 15}).`,
           };
         })
@@ -353,7 +354,7 @@ SURAKSHA EMERGENCY SOS & HELP ORIGIN DISPATCH REPORT
 =====================================================
 Incident Case ID: ${inc.id}
 Category: ${inc.category}
-Priority Level: ${inc.severity.toUpperCase()} (AI Score: ${inc.aiScore})
+Priority Level: ${inc.severity.toUpperCase()}${inc.aiScore != null ? ` (AI Score: ${inc.aiScore})` : ''}
 Reported Timestamp (Local Time): ${tObj.fullStr}
 
 -----------------------------------------------------
@@ -365,7 +366,7 @@ Location Name: ${inc.location}
 2. HELP ORIGIN TELEMETRY (WHERE HELP CAME FROM):
 -----------------------------------------------------
 Dispatched From Base: ${inc.helpOriginName || inc.helpOriginLocation}
-Base GPS Coordinates: ${inc.helpOriginCoords || '13.1310° N, 77.5650° E'}
+Base GPS Coordinates: ${inc.helpOriginCoords || 'Not available'}
 Assigned Responder: ${inc.assignedOfficer}
 Transit Distance: ${inc.transitDistance}
 
@@ -414,11 +415,11 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
       </section>
       <div className="ops-toolbar">
         <div><h2>Incident monitor</h2><p>Review incoming reports and manage response assignments.</p></div>
-        <div className="ops-actions">
-          <button className="ops-action" onClick={handleSimulateLiveSOS}><AlertTriangle size={16}/> Trigger live SOS</button>
+        {!demoMode && <div className="ops-actions">
           <button className="ops-action secondary" onClick={() => { if (window.confirm('Clear all SOS alerts? This may remove active alerts.')) void handleClearAllSOS(); }}><Trash2 size={16}/> Clear SOS alerts</button>
-        </div>
+        </div>}
       </div>
+      {demoMode && <p className="account-message" role="status">Demo workspace: the incident stream below contains reference data. Emergency dispatch is disabled here.</p>}
 
       {/* Incident Feed & Detail Inspector Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -438,17 +439,11 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   <Radio className="w-8 h-8 animate-pulse text-crimson-500" />
                 </div>
                 <div className="space-y-1">
-                  <h4 className="font-serif text-lg font-bold text-espresso-900">No Active Real SOS Signals Right Now</h4>
+                  <h4 className="font-serif text-lg font-bold text-espresso-900">No incidents yet</h4>
                   <p className="text-xs text-espresso-600 max-w-md mx-auto">
-                    Standing by for real live emergency SOS distress signals. When a student triggers an SOS alert via touch or voice, real telemetry reports with live Help Origin locations will appear here in real-time.
+                    Verified SOS alerts, incident reports and hazards will appear here when received.
                   </p>
                 </div>
-                <button
-                  onClick={handleSimulateLiveSOS}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-crimson-600 hover:bg-crimson-700 text-white rounded-2xl text-xs font-bold transition-all shadow-warm-md"
-                >
-                  <AlertTriangle className="w-4 h-4" /> Trigger Real SOS Alert & Test Telemetry
-                </button>
               </div>
             ) : (
               incidents.map((inc) => (
@@ -474,7 +469,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                               : 'bg-emerald-100 text-emerald-800'
                           }`}
                         >
-                          {inc.severity} priority • AI Score {inc.aiScore}
+                          {inc.severity} priority{inc.aiScore != null ? ` • AI Score ${inc.aiScore}` : ''}
                         </span>
                       </div>
                       <h4 className="font-serif text-lg font-bold text-espresso-900">{inc.title}</h4>
@@ -531,7 +526,7 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   <h3 className="font-serif text-xl font-bold text-espresso-900">{selectedIncident.category}</h3>
                 </div>
                 <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-sand-100 text-espresso-700">
-                  AI Score: {selectedIncident.aiScore}
+                  {selectedIncident.aiScore != null ? `AI Score: ${selectedIncident.aiScore}` : 'Risk score not available'}
                 </span>
               </div>
 
@@ -626,12 +621,12 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   </button>
                 )}
 
-                <button
+                {!demoMode && <button
                   onClick={() => setAssignModal(true)}
                   className="w-full py-3 bg-terracotta-500 text-white font-bold rounded-2xl text-xs hover:bg-terracotta-600 transition-colors shadow-warm-md flex items-center justify-center gap-2"
-                >
+                  >
                   <UserPlus className="w-4 h-4" /> Dispatch QRT Tactical Unit
-                </button>
+                  </button>}
 
                 <button
                   onClick={() => setReportModal(true)}

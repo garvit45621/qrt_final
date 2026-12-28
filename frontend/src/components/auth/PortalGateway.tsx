@@ -1,22 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Building2, Globe, LockKeyhole, Radio, Scale, ShieldCheck, ChevronDown, LayoutDashboard, Bell, MapPin, ArrowUpRight, Users, ShieldAlert, MapPinned } from 'lucide-react';
+import { Building2, Globe, LockKeyhole, Radio, ShieldCheck, ChevronDown, LayoutDashboard, Bell, MapPin, ArrowUpRight, Users, ShieldAlert, MapPinned } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { AnimatedIntro, RotatingPhrase } from './ReferenceMotion';
-import { UserRole } from '../modules/RoleSimulatorBar';
 import { Language, useLanguage } from '../../context/LanguageContext';
-import { checkServerHealth, apiLogin } from '../../api/client';
 import { SurakshaMark } from '../SurakshaMark';
 import { SafetyBridge } from '../motion/SafetyBridge';
 
 export type FeatureDestination = 'dispatch' | 'community' | 'admin';
 
 interface PortalGatewayProps {
-  onLogin: (role: UserRole, userDetails: { name: string; id: string }, destination?: FeatureDestination) => void;
   currentLang: Language;
   onLangChange: (lang: Language) => void;
 }
 
-const workspaces = [
+export const workspaces = [
   { role: 'superadmin' as const, title: 'System Admin', description: 'Manage users, permissions and settings.', icon: ShieldCheck, user: { name: '', id: '' } },
   { role: 'qrt' as const, title: 'QRT Responder', description: 'Respond to assigned emergencies.', icon: ShieldAlert, user: { name: '', id: '' } },
   { role: 'officer' as const, title: 'Security Officer', description: 'Monitor alerts and coordinate responses.', icon: Radio, user: { name: '', id: '' } },
@@ -130,26 +127,10 @@ function FeatureArtwork({ index }: { index: number }) {
   );
 }
 
-export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLang, onLangChange }) => {
+export const PortalGateway: React.FC<PortalGatewayProps> = ({ currentLang, onLangChange }) => {
   const { languages } = useLanguage();
   const reduceMotion = useReducedMotion();
-  const [selected, setSelected] = useState(workspaces[0]);
-  const [destination, setDestination] = useState<FeatureDestination | undefined>();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [online, setOnline] = useState<boolean | null>(null);
-  const [staffId, setStaffId] = useState('');
-  const [password, setPassword] = useState('');
-  const [signingIn, setSigningIn] = useState(false);
-  const [loginError, setLoginError] = useState('');
-  const signIn = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSigningIn(true); setLoginError('');
-    const result = await apiLogin(selected.role, { id: staffId, passkey: password });
-    setSigningIn(false);
-    if (!result.success) { setLoginError(result.error); return; }
-    setPassword('');
-    onLogin(result.user.role, result.user, destination);
-  };
   const featureSection = useRef<HTMLElement>(null);
   const [navCompact, setNavCompact] = useState(false);
   const [featureNavActive, setFeatureNavActive] = useState(false);
@@ -173,7 +154,6 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
   };
-  useEffect(() => { checkServerHealth().then(setOnline); }, []);
   useEffect(() => {
     let frame = 0;
     const update = () => {
@@ -252,7 +232,7 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
           <a className="hero-nav-link" href="#workflows">Workspaces</a>
           {featureNavActive && <span className="nav-feature-progress" aria-hidden="true">{features.map((feature, index) => <i className={index === featureIndex ? 'active' : ''} key={feature.title}/>)}</span>}
           <label className="language-control"><Globe size={16}/><select aria-label="Language" value={currentLang} onChange={e => onLangChange(e.target.value as Language)}>{languages.map(l => <option key={l.id} value={l.id}>{l.native}</option>)}</select><ChevronDown size={14}/></label>
-          <a className="nav-action" href="#personnel-access">Personnel access</a>
+          <a className="nav-action" href="/login">Personnel access</a>
         </header>
       <div className="hero-scroll-stage"><section className="gateway-hero">
 
@@ -299,11 +279,7 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
               <FeatureArtwork index={target === 'admin' ? 3 : index}/>
               <div className="feature-body">
                 <h3><Icon size={20} strokeWidth={2.1}/>{title}</h3><p>{description}</p>
-                <button type="button" className="feature-link" onClick={() => {
-                  const workspace = workspaces.find(w => w.role === role);
-                  if (workspace) { setSelected(workspace); setDestination(target); }
-                  document.getElementById('personnel-access')?.scrollIntoView({ behavior: 'smooth' });
-                }}>Explore feature <ArrowUpRight size={16}/></button>
+                <a className="feature-link" href={'/login?role=' + role + '&destination=' + target}>Explore feature <ArrowUpRight size={16}/></a>
               </div>
             </article>
           ))}
@@ -316,45 +292,12 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
         <div className="workflow-cards">
           {workspaces.filter(workspace => ['officer', 'qrt', 'admin'].includes(workspace.role)).map((workspace, index) => {
             const Icon = workspace.icon;
-            return <motion.a initial={{ y: reduceMotion ? 0 : 160, opacity: reduceMotion ? 1 : 0, rotate: reduceMotion ? 0 : (index - 1) * 18 }} whileInView={{ y: 0, opacity: 1, rotate: reduceMotion ? 0 : [-7, 4, 8][index] }} viewport={{ amount: .15 }} transition={{ duration: .85, delay: index * .13, ease: [.22, 1, .36, 1] }} whileHover={reduceMotion ? undefined : { y: -14, rotate: 0, scale: 1.025 }} className={'workflow-card workflow-card-' + index} href="#personnel-access" key={workspace.role} onClick={() => { setSelected(workspace); setDestination(undefined); }}>
+            return <motion.a initial={{ y: reduceMotion ? 0 : 160, opacity: reduceMotion ? 1 : 0, rotate: reduceMotion ? 0 : (index - 1) * 18 }} whileInView={{ y: 0, opacity: 1, rotate: reduceMotion ? 0 : [-7, 4, 8][index] }} viewport={{ amount: .15 }} transition={{ duration: .85, delay: index * .13, ease: [.22, 1, .36, 1] }} whileHover={reduceMotion ? undefined : { y: -14, rotate: 0, scale: 1.025 }} className={'workflow-card workflow-card-' + index} href={'/login?role=' + workspace.role} key={workspace.role}>
               <Icon size={38}/><span>0{index + 1}</span><h3>{workspace.title}</h3><p>{workspace.description}</p><strong>Explore workspace <ArrowUpRight size={16}/></strong>
             </motion.a>;
           })}
         </div>
       </section>
-      <main className="gateway-layout" id="personnel-access">
-        <section className="gateway-form">
-          <div className="eyebrow"><span className="eyebrow-line"/> Personnel access</div>
-          <h2>Choose your workspace</h2>
-          <p className="gateway-intro">Select your assigned workspace to open the Suraksha personnel dashboard.</p>
-          <div className="workspace-label">Available workspaces</div>
-          <div className="workspace-options" role="radiogroup" aria-label="Personnel workspace">
-            {workspaces.map(w => {
-              const Icon = w.icon;
-              const active = selected.role === w.role;
-              return <button type="button" role="radio" aria-checked={active} className={'workspace-option' + (active ? ' selected' : '')} key={w.role} onClick={() => { setSelected(w); setDestination(undefined); }}>
-                <span className="workspace-icon"><Icon size={21}/></span>
-                <span className="workspace-copy"><strong>{w.title}</strong><small>{w.description}</small></span>
-                <span className="radio-indicator"/>
-              </button>;
-            })}
-          </div>
-          {destination && <p className="selected-feature-note">Selected feature: {features.find(f => f.destination === destination)?.title}</p>}
-          <form className="staff-login-form" onSubmit={signIn}>
-            <label htmlFor="staff-id">Staff ID</label><input id="staff-id" autoComplete="username" required value={staffId} onChange={event => setStaffId(event.target.value)}/>
-            <label htmlFor="staff-password">Password</label><input id="staff-password" type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/>
-            {loginError && <p role="alert">{loginError}</p>}
-            <button className="primary-action" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'} <ArrowRight size={18}/></button>
-          </form>
-          <p className="demo-note"><LockKeyhole size={15}/> Use the staff account issued by your administrator.</p>
-        </section>
-        <aside className="access-info">
-          <span className="access-info-icon"><ShieldCheck size={28}/></span>
-          <h3>Personnel workspace</h3>
-          <p>Choose your assigned role and sign in with your staff credentials.</p>
-          <div className="connection-status"><span className={online ? 'status-dot online' : 'status-dot'}/>{online === null ? 'Checking connection' : online ? 'Backend connected' : 'Backend offline'}</div>
-        </aside>
-      </main>
       <section className="faq-section" id="faq">
         <h2>A little more clarity.</h2><p>Before you enter the workspace.</p>
         <div className="faq-list">
@@ -370,7 +313,7 @@ export const PortalGateway: React.FC<PortalGatewayProps> = ({ onLogin, currentLa
       </section>
       <footer className="studio-footer">
         <div className="footer-brand"><SurakshaMark size={34}/><strong>Suraksha</strong><p>Campus safety.<br/>Connected.</p></div>
-        <div className="footer-links"><div><a href="#features">How it works</a><a href="#workflows">Workspaces</a><a href="#faq">Questions</a></div><a className="nav-action" href="#personnel-access">Personnel access <ArrowUpRight size={15}/></a><small>Suraksha · Campus safety operations</small></div>
+        <div className="footer-links"><div><a href="#features">How it works</a><a href="#workflows">Workspaces</a><a href="#faq">Questions</a></div><a className="nav-action" href="/login">Personnel access <ArrowUpRight size={15}/></a><small>Suraksha · Campus safety operations</small></div>
         <div className="footer-wordmark" aria-hidden="true">suraksha.</div>
       </footer>
     </div>

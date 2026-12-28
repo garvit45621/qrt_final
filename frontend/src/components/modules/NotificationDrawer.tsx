@@ -4,11 +4,12 @@ import { Bell, Radio, AlertTriangle, CheckCircle2, Shield, X, Clock } from 'luci
 
 interface NotificationDrawerProps {
   userRole?: string;
+  demoMode?: boolean;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose, userRole }) => {
+export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose, userRole, demoMode = false }) => {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -33,7 +34,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = overflow; previous?.focus(); };
   }, [isOpen]);
 
-  const notifications = [
+  const notifications = demoMode ? [
     {
       id: 'n-1',
       title: 'QRT Patrol Dispatched at Library Gate',
@@ -50,7 +51,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
       read: false,
       desc: 'Risk score elevated to 78 (High Severity) based on darkness factor.',
     },
-  ];
+  ] : [];
 
   return (
     <AnimatePresence>{isOpen && <motion.div className="notification-backdrop fixed inset-0 z-50 flex justify-end bg-espresso-900/40 backdrop-blur-xs" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .2 }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
@@ -67,6 +68,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
           </div>
 
           <div className="space-y-3">
+            {!notifications.length && <p className="text-sm text-espresso-500">No notifications yet.</p>}
             {notifications.map((n) => (
               <div
                 key={n.id}

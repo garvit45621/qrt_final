@@ -3,10 +3,12 @@ import { MotionConfig } from 'framer-motion';
 import { clearStaffSession } from './api/client';
 const QRTResponderDashboard = lazy(() => import('./components/modules/QRTResponderDashboard').then(module => ({ default: module.QRTResponderDashboard })));
 const StaffAdministration = lazy(() => import('./components/modules/StaffAdministration').then(module => ({ default: module.StaffAdministration })));
+const SystemAdminHome = lazy(() => import('./components/modules/SystemAdminHome').then(module => ({ default: module.SystemAdminHome })));
 import { WorkspaceErrorBoundary } from './components/motion/WorkspaceErrorBoundary';
 import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, FileText, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, Radio, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
 import { UserRole } from './components/modules/RoleSimulatorBar';
 import { PortalGateway, FeatureDestination } from './components/auth/PortalGateway';
+import { AccountPages } from './components/auth/AccountPages';
 const InfrastructureSpotReporter = lazy(() => import('./components/modules/InfrastructureSpotReporter').then(module => ({ default: module.InfrastructureSpotReporter })));
 const SecurityDispatchDashboard = lazy(() => import('./components/modules/SecurityDispatchDashboard').then(module => ({ default: module.SecurityDispatchDashboard })));
 const EstatesWorkspace = lazy(() => import('./components/modules/EstatesWorkspace').then(module => ({ default: module.EstatesWorkspace })));
@@ -26,12 +28,13 @@ const IncidentReportWizard = lazy(() => import('./components/modules/IncidentRep
 const AgnesSafeWalkCard = lazy(() => import('./components/modules/AgnesSafeWalkCard').then(module => ({ default: module.AgnesSafeWalkCard })));
 const AgnesPhysicalRescuePlanner = lazy(() => import('./components/modules/AgnesPhysicalRescuePlanner').then(module => ({ default: module.AgnesPhysicalRescuePlanner })));
 
-export type NavTab = 'hub' | 'staff' | 'qrt' | 'report' | 'safewalk' | 'agnes' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
+export type NavTab = 'hub' | 'adminhome' | 'staff' | 'qrt' | 'report' | 'safewalk' | 'agnes' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
 type StaffRole = Exclude<UserRole, 'student' | 'posh'>;
-type StaffUser = { role: StaffRole; name: string; id: string };
+type StaffUser = { role: StaffRole; name: string; id: string; isDemo?: boolean };
 type NavItem = { id: NavTab; label: string; icon: typeof Activity; description: string };
 
 const items: Partial<Record<NavTab, NavItem>> = {
+  adminhome: { id: 'adminhome', label: 'Home', icon: LayoutDashboard, description: 'Your college, team and campus location.' },
   staff: { id: 'staff', label: 'Staff & permissions', icon: Users, description: 'Manage authorized staff accounts and their assigned roles.' },
   qrt: { id: 'qrt', label: 'My assignments', icon: Radio, description: 'Emergency assignments for your responder account.' },
   agnes: { id: 'agnes', label: 'Agnes rescue planning', icon: Activity, description: 'Review rescue routes, response telemetry and Agnes planning tools.' },
@@ -48,7 +51,7 @@ const roleTabs: Record<StaffRole, NavTab[]> = {
   qrt: ['qrt'],
   officer: ['dispatch', 'agnes', 'community', 'darkspot', 'report', 'safewalk', 'analytics'],
   admin: ['admin', 'community', 'darkspot', 'analytics', 'privacy'],
-  superadmin: ['staff', 'analytics', 'privacy'],
+  superadmin: ['adminhome', 'staff', 'analytics', 'privacy'],
 };
 const roleLabels: Record<StaffRole, string> = { officer: 'Security Officer', qrt: 'QRT Responder', admin: 'Estates Admin', superadmin: 'System Admin' };
 
@@ -85,19 +88,23 @@ function Workspace() {
     document.getElementById('workspace-title')?.focus({ preventScroll: true });
   }, [tab, user]);
 
-  const login = (role: UserRole, details: { name: string; id: string }, destination?: FeatureDestination) => {
+  const login = (role: UserRole, details: { name: string; id: string; isDemo?: boolean }, destination?: FeatureDestination) => {
     if (role === 'student' || role === 'posh') return;
+    window.history.replaceState(null, '', '/workspace');
     setUser({ role, ...details });
     setTab(destination && roleTabs[role].includes(destination) ? destination : roleTabs[role][0]);
   };
   const logout = () => {
     clearStaffSession();
+    window.history.replaceState(null, '', '/login');
     setUser(null);
     setMenuOpen(false);
     setNotifications(false);
     setSettings(false);
   };
-  if (!user) return <><PortalGateway onLogin={login} currentLang={lang} onLangChange={setLang}/>{import.meta.env.DEV && <PalettePreview/>}</>;
+  const accountPath = window.location.pathname.replace(/\/$/, '');
+  if (!user && ['/login', '/workspace', '/signup', '/forgot-password'].includes(accountPath)) return <AccountPages key={accountPath} mode={accountPath === '/signup' ? 'signup' : accountPath === '/forgot-password' ? 'recovery' : 'login'} onLogin={login}/>;
+  if (!user) return <><PortalGateway currentLang={lang} onLangChange={setLang}/>{import.meta.env.DEV && <PalettePreview/>}</>;
 
   const nav = roleTabs[user.role].map(id => items[id]!);
   const current = items[tab] || nav[0];
@@ -115,7 +122,7 @@ function Workspace() {
           </button>)}
         </nav>
         <div className="sidebar-account">
-          <div className="account-identity"><span className="avatar">{user.name.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('')}</span><span><strong>{user.name}</strong><small>{roleLabels[user.role]}</small></span></div>
+          <div className="account-identity"><span className="avatar">{user.name.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('')}</span><span><strong>{user.name}</strong><small>{roleLabels[user.role]}{user.isDemo ? ' · Demo' : ''}</small></span></div>
           <button className="sidebar-logout" onClick={logout}><LogOut size={17}/> Sign out</button>
         </div>
       </aside>
@@ -133,21 +140,22 @@ function Workspace() {
           <div className="module-content"><WorkspaceErrorBoundary key={tab}><WorkspaceTransition><Suspense fallback={<LoadingSurface/>}>
             {tab === 'qrt' && <QRTResponderDashboard/>}
             {tab === 'staff' && <StaffAdministration/>}
+            {tab === 'adminhome' && <SystemAdminHome onOpenStaff={() => setTab('staff')}/>}
             {tab === 'report' && <IncidentReportWizard onComplete={() => setTab('dispatch')}/>}
-            {tab === 'safewalk' && <AgnesSafeWalkCard onTriggerSOS={() => setSosOpen(true)}/>}
-            {tab === 'dispatch' && <SecurityDispatchDashboard onNavigateToAgnes={() => setTab('agnes')}/>}
-            {tab === 'agnes' && <AgnesPhysicalRescuePlanner/>}
+            {tab === 'safewalk' && (user.role === 'officer' && !user.isDemo ? <div className="loading-surface"><h2>SafeWalk</h2><p>No verified SafeWalk sessions are available in this account yet.</p></div> : <AgnesSafeWalkCard onTriggerSOS={() => setSosOpen(true)}/>)}
+            {tab === 'dispatch' && <SecurityDispatchDashboard demoMode={Boolean(user.isDemo)} onNavigateToAgnes={() => setTab('agnes')}/>}
+            {tab === 'agnes' && (user.role === 'officer' && !user.isDemo ? <div className="loading-surface"><h2>Agnes rescue planning</h2><p>No verified rescue planning session is available yet. Assigned emergencies and routes appear in Security operations.</p></div> : <AgnesPhysicalRescuePlanner/>)}
             {tab === 'admin' && <EstatesWorkspace/>}
             {tab === 'community' && <CommunityWatchFeed role={user.role}/>}
             {tab === 'darkspot' && <InfrastructureSpotReporter/>}
-            {tab === 'analytics' && <SafetyAnalyticsHub/>}
+            {tab === 'analytics' && <SafetyAnalyticsHub demoMode={user.role !== 'officer' || Boolean(user.isDemo)}/>}
             {tab === 'privacy' && <PrivacyProtectionCenter/>}
           </Suspense></WorkspaceTransition></WorkspaceErrorBoundary></div>
         </main>
       </div>
       <AskAgnesCopilot userRole={user.role}/>
       <SOSLiquidTakeover isOpen={sosOpen} onClose={() => setSosOpen(false)}/>
-      <NotificationDrawer userRole={user.role} isOpen={notifications} onClose={() => setNotifications(false)}/>
+      <NotificationDrawer userRole={user.role} demoMode={Boolean(user.isDemo)} isOpen={notifications} onClose={() => setNotifications(false)}/>
       <WhatsAppContactModal isOpen={settings} onClose={() => setSettings(false)} initialName={user.name} initialId={user.id} onSaved={() => setSettings(false)}/>
     </div>
   );

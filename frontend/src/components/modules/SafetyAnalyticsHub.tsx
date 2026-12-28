@@ -2,7 +2,8 @@ import React from 'react';
 import { BarChart3, TrendingUp, Shield, Clock, Map, PieChart, ArrowDown, ArrowUp } from 'lucide-react';
 import { TiltCard } from '../motion/TiltCard';
 
-export const SafetyAnalyticsHub: React.FC = () => {
+export const SafetyAnalyticsHub: React.FC<{ demoMode?: boolean }> = ({ demoMode = true }) => {
+  if (!demoMode) return <div className="loading-surface"><h2 className="text-xl font-bold">Safety analytics</h2><p className="mt-3">No verified analytics are available for this account yet. Sample charts are available in the demo Security Officer account.</p></div>;
   const categoryBreakdown = [
     { label: 'Unsafe Infrastructure / Dark Spot', count: 42, pct: 35, color: 'bg-terracotta-500' },
     { label: 'Personal safety reports', count: 28, pct: 23, color: 'bg-crimson-500' },

@@ -1,6 +1,7 @@
 import express from 'express';
 import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
+import { demoMode } from '../security/demoData.js';
 
 const router = express.Router();
 
@@ -8,8 +9,8 @@ const router = express.Router();
 router.get('/feed', (req, res) => {
   try {
     const rawItems = db
-      .prepare('SELECT * FROM community_watch ORDER BY upvotes_count DESC, created_at DESC LIMIT 50')
-      .all();
+      .prepare('SELECT * FROM community_watch WHERE demo_only = ? ORDER BY upvotes_count DESC, created_at DESC LIMIT 50')
+      .all(demoMode(req) ? 1 : 0);
 
     const items = rawItems.map((item) => {
       let upvotedBy = [];
@@ -38,7 +39,7 @@ router.post('/upvote', (req, res) => {
   const userId = user_id || 'BMS-2026-8941';
 
   try {
-    const existing = db.prepare('SELECT * FROM community_watch WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT * FROM community_watch WHERE id = ? AND demo_only = ?').get(id, demoMode(req) ? 1 : 0);
     if (!existing) {
       return res.status(404).json({ error: 'Community watch report not found.' });
     }
@@ -102,8 +103,8 @@ router.post('/report', (req, res) => {
 
   try {
     const stmt = db.prepare(`
-      INSERT INTO community_watch (id, title, category, location, latitude, longitude, upvotes_count, upvoted_by_users, severity, status, reported_by_role, verification_update)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO community_watch (id, title, category, location, latitude, longitude, upvotes_count, upvoted_by_users, severity, status, reported_by_role, verification_update, demo_only)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -118,7 +119,8 @@ router.post('/report', (req, res) => {
       sev,
       'Under Review',
       role,
-      'Community Watch AI: Report logged & flagged across all role portals.'
+      'Community Watch AI: Report logged & flagged across all role portals.',
+      demoMode(req) ? 1 : 0
     );
 
     return res.status(201).json({
@@ -149,7 +151,7 @@ router.patch('/:id/verify', authenticateStaff, allowRoles('officer'), (req, res)
   const { verification_update, status, action_role } = req.body;
 
   try {
-    const existing = db.prepare('SELECT * FROM community_watch WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT * FROM community_watch WHERE id = ? AND demo_only = ?').get(id, demoMode(req) ? 1 : 0);
     if (!existing) {
       return res.status(404).json({ error: 'Community watch item not found.' });
     }

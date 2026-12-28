@@ -1,12 +1,14 @@
 import express from 'express';
 import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
+import { demoMode } from '../security/demoData.js';
 import twilio from 'twilio';
 import { deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
 import { isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
 
 const router = express.Router();
 router.use((req, res, next) => {
+  if (req.method !== 'GET' && demoMode(req)) return res.status(403).json({ error: 'Demo accounts cannot change or send SOS alerts.' });
   if (req.method === 'POST' && req.path === '/trigger') return next();
   return authenticateStaff(req, res, () => allowRoles('officer')(req, res, next));
 });
@@ -82,9 +84,9 @@ router.get('/active', (req, res) => {
   try {
     const showAll = req.query.all === 'true';
     const query = showAll
-      ? 'SELECT * FROM sos_alerts ORDER BY created_at DESC LIMIT 50'
-      : "SELECT * FROM sos_alerts WHERE status NOT IN ('RESOLVED', 'CANCELLED') ORDER BY created_at DESC LIMIT 30";
-    const rawAlerts = db.prepare(query).all();
+      ? 'SELECT * FROM sos_alerts WHERE demo_only = ? ORDER BY created_at DESC LIMIT 50'
+      : "SELECT * FROM sos_alerts WHERE demo_only = ? AND status NOT IN ('RESOLVED', 'CANCELLED') ORDER BY created_at DESC LIMIT 30";
+    const rawAlerts = db.prepare(query).all(demoMode(req) ? 1 : 0);
     const alerts = rawAlerts.map((alert) => {
       let isoCreated = alert.created_at;
       if (isoCreated && !isoCreated.endsWith('Z') && !isoCreated.includes('T') && !isoCreated.includes('+')) {
@@ -103,6 +105,7 @@ router.get('/active', (req, res) => {
 
 // POST /api/sos/trigger - Trigger 1-Touch SOS Distress Signal (Sends DB log + Twilio SMS & WhatsApp)
 router.post('/trigger', async (req, res) => {
+  if (demoMode(req)) return res.status(403).json({ error: 'Demo accounts cannot send emergency alerts.' });
   const {
     user_id,
     user_name,
@@ -254,8 +257,8 @@ router.post('/trigger', async (req, res) => {
 // POST /api/sos/clear-all - Purge all past test SOS alerts
 router.post('/clear-all', (req, res) => {
   try {
-    const stmt = db.prepare('DELETE FROM sos_alerts');
-    const info = stmt.run();
+    const stmt = db.prepare('DELETE FROM sos_alerts WHERE demo_only = ?');
+    const info = stmt.run(demoMode(req) ? 1 : 0);
     return res.json({ success: true, message: `Cleared ${info.changes} SOS alerts.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -266,8 +269,8 @@ router.post('/clear-all', (req, res) => {
 router.post('/:id/resolve', (req, res) => {
   const { id } = req.params;
   try {
-    const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ?");
-    stmt.run(id);
+    const stmt = db.prepare("UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ?");
+    if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
     return res.json({ success: true, message: `SOS ${id} marked as RESOLVED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -278,8 +281,8 @@ router.post('/:id/resolve', (req, res) => {
 router.post('/:id/cancel', (req, res) => {
   const { id } = req.params;
   try {
-    const stmt = db.prepare("UPDATE sos_alerts SET status = 'CANCELLED' WHERE id = ?");
-    stmt.run(id);
+    const stmt = db.prepare("UPDATE sos_alerts SET status = 'CANCELLED' WHERE id = ? AND demo_only = ?");
+    if (!stmt.run(id, demoMode(req) ? 1 : 0).changes) return res.status(404).json({ error: 'SOS alert not found.' });
     return res.json({ success: true, message: `SOS ${id} cancelled.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });

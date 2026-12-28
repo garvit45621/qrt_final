@@ -59,54 +59,7 @@ export const CommunityWatchFeed: React.FC<CommunityWatchFeedProps> = ({ role = '
     if (data && Array.isArray(data)) {
       setReports(data);
     } else {
-      // Local Fallback Seed
-      setReports([
-        {
-          id: 'CW-201',
-          title: 'Unlit Pathway near North Library',
-          category: 'Infrastructure Hazard',
-          location: 'North Library Rear Walkway',
-          latitude: 13.1340,
-          longitude: 77.5682,
-          upvotes_count: 14,
-          upvoted_by_users: ['BMS-2026-8941'],
-          severity: 'High Risk',
-          status: 'Capital Grant Approved',
-          reported_by_role: 'student',
-          verification_update: 'Governance Capital Engine: Fast-track capital grant of ₹45,000 approved for solar floodlight array installation at North Library Rear Walkway.',
-          created_at: new Date(Date.now() - 3600000).toISOString()
-        },
-        {
-          id: 'CW-202',
-          title: 'Suspicious Activity near South Parking Gate 3',
-          category: 'Security Concern',
-          location: 'South Block Parking Gate 3',
-          latitude: 13.1315,
-          longitude: 77.5660,
-          upvotes_count: 8,
-          upvoted_by_users: [],
-          severity: 'Medium Risk',
-          status: 'Under Review',
-          reported_by_role: 'student',
-          verification_update: 'Dispatch Base #1: CCTV camera feed #08 re-aligned to monitor entry area continuously.',
-          created_at: new Date(Date.now() - 7200000).toISOString()
-        },
-        {
-          id: 'CW-203',
-          title: 'Hostel Block B Rear Motion Sensor Offline',
-          category: 'Infrastructure Hazard',
-          location: 'Hostel Block B Perimeter',
-          latitude: 13.1355,
-          longitude: 77.5645,
-          upvotes_count: 22,
-          upvoted_by_users: ['BMS-2026-8941'],
-          severity: 'High Risk',
-          status: 'Resolved',
-          reported_by_role: 'student',
-          verification_update: 'Facilities Team: Motion sensor and dual high-lumen solar LED replacement completed. Area luminance restored.',
-          created_at: new Date(Date.now() - 14400000).toISOString()
-        }
-      ]);
+      setReports([]);
     }
     setLoading(false);
   };

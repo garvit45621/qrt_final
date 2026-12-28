@@ -1,5 +1,17 @@
 # Redesign verification matrix
 
+Security Officer demo separation: local database contains Divyansh Khatri as a regular officer and `demo-security-officer` as the demo officer. Legacy seeded SOS, incident, hazard, community, and metric rows were marked `demo_only` without deleting records. HTTP tests confirm that regular officers see empty seeded feeds and cannot dispatch a seeded incident, while the demo officer sees reference data. The running API accepted the demo login and returned 1 visible incident, 3 community reports, and 3 hazards; the browser showed the demo label and reference incident stream. Frontend build and tests pass. This does not yet establish full college isolation for all operational records.
+
+System Admin college scope: local bootstrap admin `suraksha-admin-001` was assigned the college name supplied by the user. Staff endpoints now scope directory, overview, create, and account edits to the administrator's college; automated HTTP tests check that another college's accounts are hidden and cannot be edited or created through a mismatched request. System Admin now lands on Home with a college overview and campus map. Map location is public geographic context, not a verified indoor campus plan.
+
+Current direction supersedes the login-role update below: role selection now belongs to signup only. Signup validates and stores the requested staff role on a disabled account pending administrator approval; login uses ID/password and the approved stored role. Tests verify missing/unsupported signup roles, stored role, blocked pending access, and the absence of a login role selector.
+
+Latest login update: the user requested role selection during sign-in. Login now requires a staff role plus ID/password, with role preselection from landing workspace links. Frontend tests check required selection and the submitted role; backend tests verify that a mismatched role is rejected. Prior ID-only UI notes below are superseded.
+
+Account access update: separate login/signup/recovery pages render in the browser. Login contains only ID/password. Backend HTTP tests cover profile validation, signup pending approval, ignored public role escalation, administrator approval, ID-only sign-in, mobile recovery, wrong/expired/replayed codes, retry limits, old-session revocation and missing SMS configuration. Twilio credentials and Verify Service SID are absent locally, so real SMS delivery remains unverified and unavailable until configured. The verification provider is mocked only in automated tests.
+
+Personnel login separation: production frontend build passes. Browser inspection on the local preview confirms the landing page has no credential fields and its navbar Personnel access link navigates to `/login`, rendering four staff roles, Staff ID, Password and Sign in. Existing backend credentials and role checks are retained. A refreshed `/workspace` displays sign-in because sessions remain memory-only, as before.
+
 Scope update: the user has removed the POSH Committee module. Its role, portal and associated features are no longer required and must not be restored. Existing confidential records are preserved, not reassigned or deleted. The system now has four active staff roles.
 
 The redesign is not yet certified complete. This records observed evidence and outstanding scope, rather than treating a successful build as proof of every workflow.
