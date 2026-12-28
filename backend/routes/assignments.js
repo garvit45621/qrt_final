@@ -34,7 +34,6 @@ router.get('/responders', allowRoles('officer'), (req, res) => {
 });
 router.get('/', (req, res) => {
   const rows = req.staff.role === 'qrt'
-  const rows = req.staff.role === 'qrt'
     ? db.prepare('SELECT * FROM qrt_assignments WHERE responder_id = ? ORDER BY updated_at DESC, created_at DESC').all(req.staff.id)
     : db.prepare('SELECT a.* FROM qrt_assignments a JOIN users u ON u.id = a.assigned_by WHERE u.is_demo = ? ORDER BY a.updated_at DESC, a.created_at DESC').all(demoMode(req) ? 1 : 0);
   res.json({ assignments: rows.map(present) });
