@@ -80,6 +80,12 @@ export function SosStatusCard({
         </Text>
       )}
 
+      {alert?.agnesTriage ? (
+        <Text style={styles.metaText}>
+          Agnes AI Triage: {alert.agnesTriage}
+        </Text>
+      ) : null}
+
       {alert && alert.status !== 'Resolved' ? (
         <View style={styles.cancelWrap}>
           <Text style={styles.waitingText}>

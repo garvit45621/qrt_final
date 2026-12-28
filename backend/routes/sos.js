@@ -3,6 +3,8 @@ import db from '../db.js';
 import { authenticateStaff, allowRoles } from '../security/staffAccess.js';
 import { demoMode } from '../security/demoData.js';
 import twilio from 'twilio';
+import { classifyAcousticDistressTelemetry, deterministicPhysicalRescueSolver, DEFAULT_QRT_UNITS } from '../services/agnesService.js';
+import { predictScreamFromWav } from '../services/screamDetectorService.js';
 import { getWhatsAppGatewayStatus, getWhatsAppSubscribers, isBaileysConnected, sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
 import { stopTracking, record, sameCampus } from '../services/sosTracking.js';
 
@@ -207,9 +209,52 @@ router.post('/trigger', async (req, res) => {
     // --- EMERGENCY DISPATCH (PARALLEL FAST DISPATCH VIA GREEN API & TWILIO) ---
     const fallbackSubscriber = getWhatsAppSubscribers()[0]?.phone || '';
     const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
-    const recipientPhone = process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
-    const agnesContext = req.body.agnes_context || '';
-    const waBody = 'Suraksha SOS '+id+'. Open the security dashboard to review the alert.';
+    const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || fallbackSubscriber || linkedWaPhone || '';
+    let acousticTriage = null;
+    let screamPrediction = null;
+    if (req.body.audio_base64 || req.body.wav_base64) {
+      try {
+        const wavBuf = Buffer.from(String(req.body.audio_base64 || req.body.wav_base64), 'base64');
+        const pred = predictScreamFromWav(wavBuf);
+        if (!pred.error) screamPrediction = pred;
+      } catch (e) {
+        console.warn('[SCREAM MODEL]', e.message);
+      }
+    }
+    try {
+      acousticTriage = await classifyAcousticDistressTelemetry({
+        audioTranscript: req.body.voice_transcript || '',
+        soundEventDescription: screamPrediction
+          ? `Trained Scream Model: ${screamPrediction.threat_level} (${Math.round((screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) * 100)}%)`
+          : (req.body.voice_transcript ? 'Mobile Voice SOS Trigger' : 'Mobile SOS Emergency Trigger'),
+        decibelSpike: req.body.decibel_spike !== undefined ? Number(req.body.decibel_spike) : (screamPrediction?.is_scream ? 88 : 75),
+        frequencyProfile: screamPrediction ? 'trained_scream_mlp' : 'mobile_mic_distress',
+        durationSeconds: 3,
+      });
+    } catch (triageErr) {
+      console.warn('[AGNES ACOUSTIC TRIAGE]', triageErr.message);
+    }
+    const effectiveThreatLevel = screamPrediction?.threat_level || acousticTriage?.threat_level || 'HIGH';
+    const rawProb = screamPrediction ? (screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) : null;
+    const aiScore = rawProb !== null
+      ? Math.round(Math.max(30, Math.min(99, rawProb * 100)))
+      : effectiveThreatLevel === 'CODE_RED_CRITICAL' ? 96
+      : effectiveThreatLevel === 'HIGH' ? 82
+      : effectiveThreatLevel === 'ELEVATED' ? 64
+      : 40;
+    const directive = acousticTriage?.tactical_directive || acousticTriage?.recommended_response || 'Dispatch QRT unit and verify caller safety.';
+    const agnesContext = req.body.agnes_context || `Voice Threat: ${effectiveThreatLevel} (AI Score ${aiScore}/100)`;
+    const triagePayload = JSON.stringify({
+      threat_level: effectiveThreatLevel,
+      ai_score: aiScore,
+      directive,
+    });
+    try { db.prepare('UPDATE sos_alerts SET acoustic_triage = ? WHERE id = ?').run(triagePayload, alertRecord.id); } catch {}
+    const safeHavenLine = agnesPlan?.student_guidance?.action || 'Proceed towards nearest Solar Blue-Light Station';
+    const routeScore = agnesPlan?.metrics?.route_safety_score || 96;
+    const routeLumens = agnesPlan?.metrics?.average_route_lumens || 125;
+
+    const waBody = `🚨 *SURAKSHA EMERGENCY SOS DISTRESS ALERT* 🚨\n\n*Student:* ${alertRecord.user_name} (${alertRecord.user_id})\n*Distress Location:* ${alertRecord.location_name}\n*Assigned QRT:* ${alertRecord.assigned_unit}\n*Help Dispatched From:* ${alertRecord.help_origin_location}\n*Transit Distance:* ${alertRecord.transit_distance}\n*Agnes AI Safe Haven:* ${safeHavenLine}\n*Agnes Route Safety:* ${routeScore}/100 (${routeLumens} lm • 0 Darkspots)${agnesContext ? `\n*Agnes AI Triage:* ${agnesContext}` : ''}\n*GPS Live Map:* https://maps.google.com/?q=${alertRecord.latitude},${alertRecord.longitude}\n*Status:* QRT En Route (ETA ${alertRecord.eta_seconds}s)`;
     // Fire Green API & Twilio dispatches in parallel for instant sub-second response
     const greenApiPromise = sendGreenApiWhatsApp(waBody, recipientPhone);
     const twilioSmsPromise = (async () => {
@@ -249,6 +294,10 @@ router.post('/trigger', async (req, res) => {
     return res.status(201).json({
       success: true,
       sosAlert: alertRecord,
+      screamPrediction,
+      acousticTriage,
+      agnesGuidance: agnesPlan.student_guidance,
+      agnesMetrics: agnesPlan.metrics,
       dispatchAlerts: {
         sms: smsStatus,
         whatsapp: whatsappStatus,

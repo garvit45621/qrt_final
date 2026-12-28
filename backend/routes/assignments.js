@@ -30,7 +30,7 @@ router.put('/position', allowRoles('qrt'), (req, res) => {
   res.json({ success: true });
 });
 const present = (row) => {
-  const sos = db.prepare('SELECT status, assigned_unit FROM sos_alerts WHERE id = ?').get(row.emergency_id);
+  const sos = db.prepare('SELECT status, assigned_unit, acoustic_triage FROM sos_alerts WHERE id = ?').get(row.emergency_id);
   const closed =
     ['rejected', 'resolved'].includes(row.status) || ['RESOLVED', 'CANCELLED'].includes(sos?.status);
   const sosStatus = sos?.status || (row.status === 'resolved' ? 'RESOLVED' : null);
@@ -38,6 +38,7 @@ const present = (row) => {
     ...row,
     sos_status: sosStatus,
     sos_resolved: sosStatus === 'RESOLVED',
+    acoustic_triage: sos?.acoustic_triage || null,
     emergency: closed
       ? { category: 'Closed assignment', location_name: 'Location hidden' }
       : JSON.parse(row.emergency_json),

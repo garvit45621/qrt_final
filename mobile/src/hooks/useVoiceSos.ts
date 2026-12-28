@@ -3,7 +3,37 @@ import { Alert, Linking } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
-const TRIGGER_REGEX = /\b(help|bachao|bachaao|bacaho|bacho)\b/i;
+const TRIGGER_REGEX = /\b(help|bachao|bachaao|bacaho|bacho|bacha\s*lo|madad|save\s*me|emergency|sos|danger|police)\b/i;
+const CONTEXTUAL_TRIGGERS = ['Help', 'Bachao', 'Madad', 'Save me', 'Emergency', 'SOS', 'Police'];
+const ANALYZE_AUDIO_URLS = [
+  'http://10.110.38.200:5005/api/agnes/analyze-audio',
+  'https://suraksha-backend-bobz.onrender.com/api/agnes/analyze-audio',
+];
+
+async function verifyPersonalVoice(audioBase64: string): Promise<{ matched: boolean; prob?: number } | null> {
+  for (const url of ANALYZE_AUDIO_URLS) {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audio_base64: audioBase64 }),
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.personal_voice_match === 'boolean') {
+          return { matched: data.personal_voice_match, prob: data.personal_voice_probability };
+        }
+      }
+    } catch {
+      // Try next URL
+    }
+  }
+  return null;
+}
 
 function getSpeechModule() {
   try {
@@ -16,8 +46,28 @@ function getSpeechModule() {
 }
 
 interface UseVoiceSosOptions {
-  onTriggerSos: (matchedWord: string) => void;
+  onTriggerSos: (matchedWord: string, decibelSpike?: number, audioBase64?: string) => void;
   isSosActive: boolean;
+}
+
+async function readUriAsBase64(uri?: string | null): Promise<string | undefined> {
+  if (!uri) return undefined;
+  try {
+    const res = await fetch(uri);
+    const blob = await res.blob();
+    return await new Promise<string | undefined>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const idx = result.indexOf(',');
+        resolve(idx >= 0 ? result.slice(idx + 1) : undefined);
+      };
+      reader.onerror = () => resolve(undefined);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
@@ -56,13 +106,13 @@ export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
     setIsListening(false);
   }, []);
 
-  const triggerSosOnce = useCallback((label: string) => {
+  const triggerSosOnce = useCallback((label: string, decibelSpike = 85, audioBase64?: string) => {
     const now = Date.now();
     if (now - lastTriggerAtRef.current < 4000) return;
     lastTriggerAtRef.current = now;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     setStatusText(`Voice SOS triggered ("${label}")!`);
-    onTriggerRef.current(label);
+    onTriggerRef.current(label, decibelSpike, audioBase64);
   }, []);
 
   const startListening = useCallback(async () => {
@@ -93,7 +143,7 @@ export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
           interimResults: true,
           continuous: true,
           addsPunctuation: false,
-          contextualStrings: ['Help', 'Bachao'],
+          contextualStrings: CONTEXTUAL_TRIGGERS,
         });
         setIsListening(true);
         setStatusText('Listening for "Help" or "Bachao"...');
@@ -164,16 +214,40 @@ export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
           }
 
           const spike = level - ambientDbRef.current;
-          if (level > -18 && spike >= 15) {
+          // Trigger on firm vocal distress (~150ms) over ambient room noise
+          if (level > -24 && spike >= 12) {
             loudTicksRef.current += 1;
-            if (loudTicksRef.current >= 2) {
+            if (loudTicksRef.current >= 3) {
               loudTicksRef.current = 0;
-              triggerSosOnce('Help / Bachao');
+              const estimatedSpl = Math.round(Math.max(45, Math.min(105, level + 100)));
+              if (pollRef.current) {
+                clearInterval(pollRef.current);
+                pollRef.current = null;
+              }
+              const activeRec = recorderRef.current as (typeof recorderRef.current & { uri?: string | null }) | null;
+              recorderRef.current = null;
+              void (async () => {
+                let audioBase64: string | undefined;
+                try {
+                  await activeRec?.stop();
+                  audioBase64 = await readUriAsBase64(activeRec?.uri);
+                } catch {}
+                if (audioBase64) {
+                  setStatusText('Verifying your voice...');
+                  const check = await verifyPersonalVoice(audioBase64);
+                  if (check && !check.matched) {
+                    setStatusText('Not your enrolled voice — listening...');
+                    void startListening();
+                    return;
+                  }
+                }
+                triggerSosOnce('Help / Bachao', estimatedSpl, audioBase64);
+              })();
             }
           } else {
-            loudTicksRef.current = 0;
+            loudTicksRef.current = Math.max(0, loudTicksRef.current - 1);
             // Smoothly track ambient room noise floor
-            ambientDbRef.current = ambientDbRef.current * 0.92 + Math.min(level, -26) * 0.08;
+            ambientDbRef.current = ambientDbRef.current * 0.92 + Math.min(level, -18) * 0.08;
             setStatusText(`Mic live (${db} dB) — say "Help!" or "Bachao!"`);
           }
         }
@@ -206,7 +280,7 @@ export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
           setStatusText(`Listening ("${transcript}")`);
           return;
         }
-        const word = match[1].toLowerCase() === 'bachao' ? 'Bachao' : 'Help';
+        const word = /bacha|madad/i.test(match[1]) ? 'Bachao' : match[1];
         triggerSosOnce(word);
       }
     );
@@ -224,7 +298,7 @@ export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
             interimResults: true,
             continuous: true,
             addsPunctuation: false,
-            contextualStrings: ['Help', 'Bachao'],
+            contextualStrings: CONTEXTUAL_TRIGGERS,
           });
           setIsListening(true);
         } catch {
@@ -255,8 +329,10 @@ export function useVoiceSos({ onTriggerSos, isSosActive }: UseVoiceSosOptions) {
   useEffect(() => {
     if (isSosActive) {
       void stopAll();
+    } else {
+      void startListening();
     }
-  }, [isSosActive, stopAll]);
+  }, [isSosActive, startListening, stopAll]);
 
   const toggleListening = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

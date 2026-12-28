@@ -18,6 +18,7 @@ export interface SosAlert {
   studentName: string;
   status: SosStatus;
   location: SosLocation | null;
+  agnesTriage?: string | null;
   createdAt: string;
   updatedAt: string;
 }

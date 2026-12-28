@@ -45,6 +45,7 @@ export default function HomeScreen() {
     setCountdown((prev) => (prev === null ? 3 : prev));
   };
 
+  const voiceTriageRef = useRef<{ transcript: string; decibelSpike?: number; audioBase64?: string } | null>(null);
   const {
     isListening: voiceListening,
     statusText: voiceStatus,
@@ -52,7 +53,8 @@ export default function HomeScreen() {
     toggleListening: handleVoiceSosToggle,
   } = useVoiceSos({
     isSosActive: hasActiveSos,
-    onTriggerSos: () => {
+    onTriggerSos: (matchedWord, decibelSpike, audioBase64) => {
+      voiceTriageRef.current = { transcript: matchedWord, decibelSpike, audioBase64 };
       startSosCountdown();
     },
   });
@@ -211,10 +213,13 @@ export default function HomeScreen() {
           setTimeout(() => resolve(currentLocation), 2000)
         ),
       ]);
+      const voiceTriage = voiceTriageRef.current;
+      voiceTriageRef.current = null;
       const alert = await sosApi.sendSos({
         studentId,
         studentName,
         location: loc,
+        voiceTriage,
       });
       setActiveAlert(alert);
       void startLiveLocationUpdates(alert.id);

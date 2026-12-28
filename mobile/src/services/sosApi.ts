@@ -27,6 +27,7 @@ export const sosApi = {
     studentId: string;
     studentName: string;
     location: SosLocation | null;
+    voiceTriage?: { transcript: string; decibelSpike?: number; audioBase64?: string } | null;
   }): Promise<SosAlert> {
     const payload = JSON.stringify({
       user_id: params.studentId,
@@ -34,6 +35,13 @@ export const sosApi = {
       latitude: params.location?.latitude ?? 13.1332,
       longitude: params.location?.longitude ?? 77.5670,
       location_name: 'BMSIT Campus',
+      ...(params.voiceTriage
+        ? {
+            voice_transcript: params.voiceTriage.transcript,
+            decibel_spike: params.voiceTriage.decibelSpike ?? 85,
+            ...(params.voiceTriage.audioBase64 ? { audio_base64: params.voiceTriage.audioBase64 } : {}),
+          }
+        : {}),
     });
 
     let response: Response;
@@ -77,6 +85,11 @@ export const sosApi = {
               updatedAt: raw?.created_at ?? now,
             }
           : params.location,
+      agnesTriage:
+        raw?.acoustic_triage ??
+        (data?.acousticTriage
+          ? `${data?.screamPrediction?.threat_level || data.acousticTriage.threat_level} — ${data.acousticTriage.tactical_directive || data.acousticTriage.recommended_response || ''}`
+          : null),
       createdAt: raw?.created_at ?? now,
       updatedAt: now,
     };

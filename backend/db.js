@@ -53,6 +53,7 @@ export function initDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  if (!db.pragma('table_info(sos_alerts)').some(column => column.name === 'acoustic_triage')) db.exec('ALTER TABLE sos_alerts ADD COLUMN acoustic_triage TEXT');
 
   // 3. Incidents Table
   db.exec(`

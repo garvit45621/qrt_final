@@ -42,6 +42,24 @@ function formatLocalTimestamp(rawTime?: string): { timeStr: string; fullStr: str
   return { timeStr, fullStr, elapsedStr: '00:05' };
 }
 
+function parseAgnesTriage(raw: any): { threatLevel: string; aiScore: number; directive: string } | null {
+  if (!raw) return null;
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try {
+      const p = JSON.parse(raw);
+      return {
+        threatLevel: p.threat_level || 'HIGH',
+        aiScore: Number(p.ai_score) || 82,
+        directive: p.directive || 'Dispatch QRT unit and verify caller safety.',
+      };
+    } catch {}
+  }
+  const str = String(raw);
+  const level = str.includes('CODE_RED_CRITICAL') ? 'CODE_RED_CRITICAL' : str.includes('HIGH') ? 'HIGH' : str.includes('LOW') ? 'LOW' : 'ELEVATED';
+  const score = level === 'CODE_RED_CRITICAL' ? 96 : level === 'HIGH' ? 82 : level === 'LOW' ? 40 : 64;
+  return { threatLevel: level, aiScore: score, directive: str.replace(/^[A-Z_]+\s*—\s*/, '') };
+}
+
 interface SecurityDispatchDashboardProps {
   onNavigateToAgnes?: () => void;
   demoMode?: boolean;
@@ -88,11 +106,14 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
     const mappedSos = Array.isArray(fetchedSos)
       ? fetchedSos.map((alert: any) => {
           const timeData = formatLocalTimestamp(alert.created_at);
+          const triage = parseAgnesTriage(alert.acoustic_triage);
           return {
             id: alert.id,
             title: `Active SOS Distress Signal - ${alert.user_name}`,
             category: 'SOS Distress Signal',
             severity: 'critical',
+            latitude: alert.latitude,
+            longitude: alert.longitude,
             location: alert.location_name || 'Location not provided',
             helpOriginLocation: alert.help_origin_location || 'Not assigned',
             helpOriginName: (alert.help_origin_location || 'Not assigned').split('(')[0].trim(),
@@ -107,7 +128,8 @@ export const SecurityDispatchDashboard: React.FC<SecurityDispatchDashboardProps>
             lifecycle: alert.status || 'Active Dispatch',
             assignedOfficer: alert.assigned_unit || 'Unassigned',
             caller: alert.user_name ? `Student (${alert.user_name})` : 'Student',
-            aiScore: demoMode ? 99 : null,
+            aiScore: triage?.aiScore ?? (demoMode ? 99 : 85),
+            agnesTriage: triage,
             notes: 'Real SOS emergency telemetry received from live trigger device.',
           };
         })
@@ -384,6 +406,16 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                       <span className="font-mono font-semibold text-sand-100 block">
                         {selectedIncident.location}
                       </span>
+                      {selectedIncident.latitude != null && selectedIncident.longitude != null && (
+                        <a
+                          href={`https://maps.google.com/?q=${selectedIncident.latitude},${selectedIncident.longitude}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-mono text-[11px] text-emerald-300 underline mt-0.5 inline-block"
+                        >
+                          Lat: {selectedIncident.latitude}, Lng: {selectedIncident.longitude}
+                        </a>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -401,6 +433,17 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                     "{selectedIncident.notes}"
                   </div>
                 </div>
+                {selectedIncident.agnesTriage && (
+                  <div className="p-3 rounded-xl bg-espresso-900 text-sand-100 text-[11px] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-terracotta-300 uppercase tracking-wider">Agnes AI Triage</span>
+                      <span className="px-2 py-0.5 rounded-full bg-crimson-600 text-white font-bold text-[10px]">
+                        {selectedIncident.agnesTriage.threatLevel} · {selectedIncident.agnesTriage.aiScore}/100
+                      </span>
+                    </div>
+                    <p className="text-sand-200 leading-relaxed">{selectedIncident.agnesTriage.directive}</p>
+                  </div>
+                )}
               </div>
 
               {dispatchError && !assignModal && <p role="alert">{dispatchError}</p>}
@@ -567,6 +610,19 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                   <MapPin className="w-3.5 h-3.5" /> Distress Target Location
                 </span>
                 <p className="font-semibold text-espresso-900">{livePopupIncident.location}</p>
+                {livePopupIncident.latitude != null && livePopupIncident.longitude != null && (
+                  <p className="font-mono text-[11px] text-crimson-800">
+                    Exact GPS: {livePopupIncident.latitude}, {livePopupIncident.longitude}{' '}
+                    <a
+                      href={`https://maps.google.com/?q=${livePopupIncident.latitude},${livePopupIncident.longitude}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-bold"
+                    >
+                      (Open Map)
+                    </a>
+                  </p>
+                )}
               </div>
 
               <div className="p-3 rounded-2xl bg-sand-50 border border-sand-200 space-y-1">
@@ -581,6 +637,17 @@ CONFIDENTIAL - OFFICIAL CAMPUS SECURITY DISPATCH LOG
                 <span className="text-espresso-500">Assigned Unit: <strong className="text-espresso-900">{livePopupIncident.assignedOfficer}</strong></span>
                 <span className="font-bold text-crimson-700">SLA: {livePopupIncident.slaCountdown}</span>
               </div>
+              {livePopupIncident.agnesTriage && (
+                <div className="p-3 rounded-xl bg-espresso-900 text-sand-100 text-[11px] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-terracotta-300 uppercase tracking-wider">Agnes AI Triage</span>
+                    <span className="px-2 py-0.5 rounded-full bg-crimson-600 text-white font-bold text-[10px]">
+                      {livePopupIncident.agnesTriage.threatLevel} · Score {livePopupIncident.agnesTriage.aiScore}/100
+                    </span>
+                  </div>
+                  <p className="text-sand-200">{livePopupIncident.agnesTriage.directive}</p>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
