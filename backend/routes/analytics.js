@@ -34,6 +34,45 @@ router.get('/charts', async (req, res) => {
       .filter(
         (row) => req.staff.role !== 'admin' || /infrastructure|dark spot|lighting|hazard/i.test(row.category),
       );
+    const seenIds = new Set(incidents.map((r) => r.id));
+    if (req.staff.role !== 'admin') {
+      const sosRows = await dbAll(
+        `SELECT s.id, s.status, s.created_at, s.location_name, s.acoustic_triage
+         FROM sos_alerts s LEFT JOIN users u ON u.id = s.user_id
+         WHERE s.demo_only = ? AND (u.college_name IS NULL OR lower(trim(u.college_name)) = ?)`,
+        [isDemo, staffCampus],
+      );
+      for (const s of sosRows) {
+        if (seenIds.has(s.id)) continue;
+        const createdAt = toIsoString(s.created_at);
+        let sev = 'HIGH';
+        try {
+          if (s.acoustic_triage && String(s.acoustic_triage).trim().startsWith('{')) {
+            sev = JSON.parse(s.acoustic_triage).threat_level || 'HIGH';
+          }
+        } catch {}
+        const loc = s.location_name || 'Campus';
+        const row = {
+          id: s.id,
+          category: 'Emergency SOS',
+          committee: '',
+          created_at: createdAt,
+          status: s.status === 'RESOLVED' ? 'Resolved' : s.status || 'Active',
+          location: loc,
+          severity: sev,
+        };
+        if (
+          (!from || createdAt.slice(0, 10) >= from) &&
+          (!to || createdAt.slice(0, 10) <= to) &&
+          (!category || 'emergency sos'.includes(String(category).toLowerCase())) &&
+          (!area || loc.toLowerCase().includes(String(area).toLowerCase())) &&
+          (!severity || sev.toLowerCase().includes(String(severity).toLowerCase()))
+        ) {
+          incidents.push(row);
+          seenIds.add(s.id);
+        }
+      }
+    }
     const group = (key) =>
       Object.entries(
         incidents.reduce((a, r) => {
@@ -87,23 +126,23 @@ router.get('/charts', async (req, res) => {
           visibleIds.add(alert.id);
       }
     }
-    const assignments = (await dbAll('SELECT emergency_id, history_json FROM qrt_assignments')).filter((row) =>
-      visibleIds.has(row.emergency_id),
-    );
+    const assignments = (
+      await dbAll('SELECT emergency_id, status, history_json, created_at, updated_at FROM qrt_assignments')
+    ).filter((row) => visibleIds.has(row.emergency_id));
     const durations = [];
     let resolved = 0;
     for (const row of assignments) {
-      let history;
+      let history = [];
       try {
-        history = JSON.parse(row.history_json);
-      } catch {
-        continue;
-      }
-      if (!Array.isArray(history)) continue;
+        const parsed = JSON.parse(row.history_json || '[]');
+        if (Array.isArray(parsed)) history = parsed;
+      } catch {}
       const assigned = history.find((event) => event.status === 'assigned');
       const arrived = history.find((event) => event.status === 'arrived');
-      if (history.some((event) => event.status === 'resolved')) resolved++;
-      const elapsed = (Date.parse(arrived?.at) - Date.parse(assigned?.at)) / 60000;
+      if (row.status === 'resolved' || history.some((event) => event.status === 'resolved')) resolved++;
+      const startAt = assigned?.at || toIsoString(row.created_at);
+      const endAt = arrived?.at || (row.status === 'resolved' ? toIsoString(row.updated_at) : null);
+      const elapsed = (Date.parse(endAt) - Date.parse(startAt)) / 60000;
       if (Number.isFinite(elapsed) && elapsed >= 0) durations.push(elapsed);
     }
     return res.json({

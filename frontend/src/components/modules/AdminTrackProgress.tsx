@@ -233,7 +233,7 @@ export function AdminTrackProgress() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectedStage, setInspectedStage] = useState<StageKey | null>(null);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'resolved' | 'cancelled'>('all');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'all' | 'resolved' | 'cancelled'>('active');
   const [wsConnected, setWsConnected] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<number>(Date.now());
   const [now, setNow] = useState<number>(Date.now());
@@ -245,9 +245,17 @@ export function AdminTrackProgress() {
       const data = await staffRequest('/sos/track-progress');
       if (data?.overview) setOverview(data.overview);
       if (Array.isArray(data?.hazards)) setHazards(data.hazards);
-      const list: TrackedIncident[] = Array.isArray(data?.incidents) ? data.incidents : [];
+      const rawList: TrackedIncident[] = Array.isArray(data?.incidents) ? data.incidents : [];
+      const list = [...rawList].sort(
+        (a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0),
+      );
       setIncidents(list);
-      setSelectedId((prev) => (prev && list.some((i) => i.id === prev) ? prev : list[0]?.id || null));
+      setSelectedId((prev) => {
+        const latest = list[0];
+        if (!latest) return null;
+        if (statusFilter === 'active') return latest.id;
+        return prev && list.some((i) => i.id === prev) ? prev : latest.id;
+      });
       setLastSyncAt(Date.now());
       setError('');
     } catch (err) {
@@ -301,9 +309,11 @@ export function AdminTrackProgress() {
   }, [wsConnected, lastSyncAt, now]);
 
   const filtered = useMemo(() => {
-    return incidents.filter((inc) => {
-      const closed = inc.status === 'RESOLVED' || inc.status === 'CANCELLED';
-      if (statusFilter === 'active' && closed) return false;
+    const sorted = [...incidents].sort(
+      (a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0),
+    );
+    const list = statusFilter === 'active' ? sorted.slice(0, 1) : sorted;
+    return list.filter((inc) => {
       if (statusFilter === 'resolved' && inc.status !== 'RESOLVED') return false;
       if (statusFilter === 'cancelled' && inc.status !== 'CANCELLED') return false;
       if (!query.trim()) return true;
@@ -321,12 +331,12 @@ export function AdminTrackProgress() {
   }, [selected?.id]);
 
   const getCurrentStageIndex = (inc: TrackedIncident) => {
-    if (inc.status === 'RESOLVED' || inc.stages.resolved) return 7;
-    if (inc.stages.arrived) return 6;
-    if (inc.stages.enRoute) return 5;
-    if (inc.stages.accepted) return 4;
-    if (inc.stages.qrtAssigned) return 3;
-    if (inc.stages.acknowledged) return 2;
+    if (inc.status === 'RESOLVED' || inc.stages.resolved || inc.assignment_status === 'resolved') return 7;
+    if (inc.stages.arrived || inc.assignment_status === 'arrived') return 6;
+    if (inc.stages.enRoute || inc.assignment_status === 'en_route' || inc.status === 'RESPONDER_ON_THE_WAY') return 5;
+    if (inc.stages.accepted || inc.assignment_status === 'accepted') return 4;
+    if (inc.stages.qrtAssigned || inc.assigned_unit) return 3;
+    if (inc.stages.acknowledged || inc.status === 'ACKNOWLEDGED') return 2;
     return 1;
   };
 
@@ -419,15 +429,26 @@ export function AdminTrackProgress() {
             onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
             className="w-full px-3 py-2 rounded-xl border border-sand-300 bg-white text-xs font-semibold text-espresso-800"
           >
-            <option value="all">All statuses</option>
             <option value="active">Active only</option>
+            <option value="all">All statuses</option>
             <option value="resolved">Resolved only</option>
             <option value="cancelled">Cancelled only</option>
           </select>
 
           <div className="space-y-2 max-h-[540px] overflow-y-auto pr-0.5" role="listbox" aria-label="Tracked SOS incidents">
             {filtered.length === 0 ? (
-              <p className="text-xs text-espresso-500 py-6 text-center">No SOS alerts match this filter.</p>
+              <div className="text-xs text-espresso-500 py-6 text-center space-y-2.5">
+                <p>{statusFilter === 'active' ? 'No active SOS is currently running.' : 'No SOS alerts match this filter.'}</p>
+                {statusFilter === 'active' && overview.resolvedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('resolved')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100 transition-colors"
+                  >
+                    <Check size={13} /> View Resolved SOS ({overview.resolvedCount})
+                  </button>
+                )}
+              </div>
             ) : (
               filtered.map((inc) => {
                 const isSelected = selected?.id === inc.id;
@@ -475,7 +496,18 @@ export function AdminTrackProgress() {
         {/* 3. Selected Incident */}
         <section aria-label="Selected incident details" className="lg:col-span-8 bg-white rounded-2xl border border-sand-300/90 p-5 shadow-warm-sm space-y-5">
           {!selected ? (
-            <div className="text-sm text-espresso-500 py-8 text-center">Select an SOS incident to inspect its live timeline.</div>
+            <div className="text-sm text-espresso-500 py-10 text-center space-y-3">
+              <p>{statusFilter === 'active' ? 'No active SOS running right now.' : 'Select an SOS incident to inspect its live timeline.'}</p>
+              {statusFilter === 'active' && overview.resolvedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('resolved')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors"
+                >
+                  <Check size={14} /> View Latest Resolved SOS ({overview.resolvedCount})
+                </button>
+              )}
+            </div>
           ) : (
             <>
               {/* Header */}

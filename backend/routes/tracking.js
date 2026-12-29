@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { dbAll, dbGet, dbRun, dbTransaction } from '../db/adapter.js';
 import { isPostgresConfigured } from '../db/postgres.js';
 import { authenticateStaff } from '../security/staffAccess.js';
+import { sendUnlimitedWhatsApp } from '../services/whatsappBaileysService.js';
 import { notifyTracking, stopTracking, record, sameCampus, campus } from '../services/sosTracking.js';
 
 const router = express.Router();
@@ -109,22 +110,23 @@ router.post('/start', async (req, res) => {
   await record(id, req.staff.id, 'triggered');
   const env = process.env;
   const policy = await dbGet('SELECT sms FROM safety_policy WHERE college=?', [await campus(req.staff.id)]);
-  if (
-    policy?.sms &&
-    env.TWILIO_ACCOUNT_SID &&
-    env.TWILIO_AUTH_TOKEN &&
-    env.TWILIO_PHONE_NUMBER &&
-    env.EMERGENCY_RECIPIENT_PHONE
-  ) {
-    void Promise.resolve()
-      .then(() =>
-        twilio(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN).messages.create({
-          from: env.TWILIO_PHONE_NUMBER,
-          to: env.EMERGENCY_RECIPIENT_PHONE,
-          body: 'Suraksha SOS ' + id + '. Open the security dashboard for details.',
-        }),
-      )
-      .catch(() => record(id, req.staff.id, 'SMS failed'));
+  if (policy?.sms && env.EMERGENCY_RECIPIENT_PHONE) {
+    const msg = 'Suraksha SOS ' + id + '. Open the security dashboard for details.';
+    if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_PHONE_NUMBER) {
+      void Promise.resolve()
+        .then(() =>
+          twilio(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN).messages.create({
+            from: env.TWILIO_PHONE_NUMBER,
+            to: env.EMERGENCY_RECIPIENT_PHONE,
+            body: msg,
+          }),
+        )
+        .catch(() => record(id, req.staff.id, 'SMS failed'));
+    } else if (env.GREENAPI_ID_INSTANCE && env.GREENAPI_API_TOKEN_INSTANCE) {
+      void sendUnlimitedWhatsApp(env.EMERGENCY_RECIPIENT_PHONE, msg).catch(() =>
+        record(id, req.staff.id, 'Alert failed'),
+      );
+    }
   }
   void notifyTracking(id);
   res.status(201).json({ sosId: id });

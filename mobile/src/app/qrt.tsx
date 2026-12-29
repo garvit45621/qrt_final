@@ -242,6 +242,8 @@ export default function QrtMobilePortal() {
       setPlanData(null);
       await loadAssignments(session.token);
     } catch (err) {
+      setPopupAssignment(null);
+      await loadAssignments(session.token).catch(() => {});
       Alert.alert('Resolve failed', err instanceof Error ? err.message : 'Unable to resolve SOS.');
     } finally {
       setBusyId(null);

@@ -31,6 +31,48 @@ router.get('/', authenticateStaff, allowRoles('officer', 'admin'), async (req, r
   }
 });
 
+router.delete('/anonymous', authenticateStaff, allowRoles('superadmin'), async (req, res) => {
+  try {
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const rawIncidents = await dbAll(
+      'SELECT id, category, committee FROM incidents WHERE demo_only = ? AND (campus IS NULL OR campus=?)',
+      [isDemo, staffCampus],
+    );
+    const clearableIds = rawIncidents
+      .filter((inc) => !/posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`))
+      .map((inc) => inc.id);
+
+    if (clearableIds.length > 0) {
+      const placeholders = clearableIds.map(() => '?').join(',');
+      await dbRun(`DELETE FROM incidents WHERE id IN (${placeholders})`, clearableIds);
+    }
+    await record('incidents_cleared', req.staff.id, null, { count: clearableIds.length });
+    return res.json({ success: true, cleared: clearableIds.length });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.delete('/anonymous/:id', authenticateStaff, allowRoles('superadmin'), async (req, res) => {
+  try {
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const inc = await dbGet(
+      'SELECT id, category, committee FROM incidents WHERE id = ? AND demo_only = ? AND (campus IS NULL OR campus=?)',
+      [req.params.id, isDemo, staffCampus],
+    );
+    if (!inc || /posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`)) {
+      return res.status(404).json({ error: 'Incident report not found.' });
+    }
+    await dbRun('DELETE FROM incidents WHERE id = ?', [inc.id]);
+    await record('incident_cleared', req.staff.id, inc.id);
+    return res.json({ success: true, cleared: 1 });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.get('/anonymous', authenticateStaff, allowRoles('superadmin'), async (req, res) => {
   try {
     const isDemo = (await demoMode(req)) ? 1 : 0;
@@ -49,6 +91,48 @@ router.get('/anonymous', authenticateStaff, allowRoles('superadmin'), async (req
       timeline: JSON.parse(inc.timeline || '[]'),
     }));
     return res.json({ success: true, incidents });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.delete('/anonymous', authenticateStaff, allowRoles('superadmin'), async (req, res) => {
+  try {
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const rawIncidents = await dbAll(
+      'SELECT id, category, committee FROM incidents WHERE demo_only = ? AND (campus IS NULL OR campus=?)',
+      [isDemo, staffCampus],
+    );
+    const clearableIds = rawIncidents
+      .filter((inc) => !/posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`))
+      .map((inc) => inc.id);
+
+    if (clearableIds.length > 0) {
+      const placeholders = clearableIds.map(() => '?').join(',');
+      await dbRun(`DELETE FROM incidents WHERE id IN (${placeholders})`, clearableIds);
+    }
+    await record('incidents_cleared', req.staff.id, null, { count: clearableIds.length });
+    return res.json({ success: true, cleared: clearableIds.length });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.delete('/anonymous/:id', authenticateStaff, allowRoles('superadmin'), async (req, res) => {
+  try {
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const inc = await dbGet(
+      'SELECT id, category, committee FROM incidents WHERE id = ? AND demo_only = ? AND (campus IS NULL OR campus=?)',
+      [req.params.id, isDemo, staffCampus],
+    );
+    if (!inc || /posh|icc|harass|stalking|sexual/i.test(`${inc.category} ${inc.committee}`)) {
+      return res.status(404).json({ error: 'Incident report not found.' });
+    }
+    await dbRun('DELETE FROM incidents WHERE id = ?', [inc.id]);
+    await record('incident_cleared', req.staff.id, inc.id);
+    return res.json({ success: true, cleared: 1 });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }

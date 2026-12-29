@@ -555,31 +555,102 @@ export function OperationsAdmin() {
     void load();
   }, []);
   return (
-    <section className="safety-panel">
-      <h2>System health & access</h2>
-      <p role="status">{message}</p>
-      <button onClick={load}>Refresh status</button>
+    <section className="safety-panel space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-espresso-900">System Health &amp; Access</h2>
+          <p className="text-xs text-espresso-600">
+            Live status of the backend server, database, active staff logins, and alert retention rules.
+          </p>
+        </div>
+        <button type="button" onClick={load} className="secondary-action">
+          Refresh status
+        </button>
+      </div>
+
+      {message && (
+        <p role="status" className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+          {message}
+        </p>
+      )}
+
       {data && (
         <>
-          <p>
-            API online · Database {data.database ? 'online' : 'unavailable'} · SMS{' '}
-            {data.smsReady ? 'configured' : 'not configured'} · {data.sessions.length} active sessions
-          </p>
-          <details>
-            <summary>Sessions and recent activity</summary>
-            {data.sessions.map((s: any, i: number) => (
-              <p key={i}>
-                {s.id} · expires {new Date(s.expiresAt).toLocaleString()}
-              </p>
-            ))}
-            {data.events.map((e: any, i: number) => (
-              <p key={i}>
-                {e.at} UTC · {e.actor} · {e.action} · {e.subject}
-              </p>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 space-y-1">
+              <div className="text-xs font-semibold text-espresso-500 uppercase tracking-wide">Backend Server</div>
+              <div className="text-sm font-bold text-emerald-700">● API Online</div>
+              <div className="text-xs text-espresso-600">Handling SOS &amp; portal requests</div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 space-y-1">
+              <div className="text-xs font-semibold text-espresso-500 uppercase tracking-wide">Database</div>
+              <div className={`text-sm font-bold ${data.database ? 'text-emerald-700' : 'text-crimson-700'}`}>
+                ● {data.database ? 'Connected' : 'Unavailable'}
+              </div>
+              <div className="text-xs text-espresso-600">Storing SOS, QRT &amp; incident records</div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 space-y-1">
+              <div className="text-xs font-semibold text-espresso-500 uppercase tracking-wide">SMS Gateway</div>
+              <div className={`text-sm font-bold ${data.smsReady ? 'text-emerald-700' : 'text-amber-700'}`}>
+                ● {data.smsReady ? 'Configured' : 'Not Configured'}
+              </div>
+              <div className="text-xs text-espresso-600">
+                {data.smsReady ? 'Ready to send SMS alerts' : 'Optional: add SMS keys to enable'}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 space-y-1">
+              <div className="text-xs font-semibold text-espresso-500 uppercase tracking-wide">Active Logins</div>
+              <div className="text-sm font-bold text-espresso-900">
+                {data.sessions.length} {data.sessions.length === 1 ? 'Active Session' : 'Active Sessions'}
+              </div>
+              <div className="text-xs text-espresso-600">Staff currently signed in</div>
+            </div>
+          </div>
+
+          <details className="rounded-2xl bg-white border border-sand-300 p-4">
+            <summary className="cursor-pointer text-sm font-bold text-espresso-900 select-none">
+              Sessions &amp; Recent Activity ({data.sessions.length} active · {data.events.length} recent logs)
+            </summary>
+            <div className="mt-3 space-y-3">
+              <div>
+                <div className="text-xs font-bold text-espresso-500 uppercase mb-1.5">Signed-In Sessions</div>
+                {data.sessions.length === 0 ? (
+                  <p className="text-xs text-espresso-500">No active sessions.</p>
+                ) : (
+                  <div className="space-y-1">
+                    {data.sessions.map((s: any, i: number) => (
+                      <div key={i} className="text-xs text-espresso-700 bg-sand-50 rounded-lg px-2.5 py-1.5 flex justify-between gap-2">
+                        <span className="font-mono font-semibold">{s.id}</span>
+                        <span className="text-espresso-500">Expires {new Date(s.expiresAt).toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="text-xs font-bold text-espresso-500 uppercase mb-1.5">Recent Audit Events</div>
+                {data.events.length === 0 ? (
+                  <p className="text-xs text-espresso-500">No recent activity logged.</p>
+                ) : (
+                  <div className="space-y-1 max-h-48 overflow-y-auto">
+                    {data.events.map((e: any, i: number) => (
+                      <div key={i} className="text-xs text-espresso-700 bg-sand-50 rounded-lg px-2.5 py-1.5">
+                        <span className="font-semibold text-espresso-900">{e.action}</span>
+                        {e.actor ? ` by ${e.actor}` : ''}
+                        {e.subject ? ` (${e.subject})` : ''} · <span className="text-espresso-500">{e.at} UTC</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </details>
+
           <form
-            className="safety-row"
+            className="p-4 rounded-2xl bg-white border border-sand-300 flex flex-wrap items-center justify-between gap-4"
             onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
@@ -594,28 +665,41 @@ export function OperationsAdmin() {
               }
             }}
           >
-            <label>
-              Activity log retention{' '}
-              <select name="days" defaultValue={data.policy.retention || 0}>
-                <option value="0">Keep all</option>
-                {[30, 90, 365].map((n) => (
-                  <option value={n} key={n}>
-                    {n} days
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <input
-                style={{ display: 'inline', width: 20, verticalAlign: 'middle' }}
-                name="sms"
-                type="checkbox"
-                defaultChecked={!!data.policy.sms}
-                disabled={!data.smsReady}
-              />{' '}
-              SMS on new tracked SOS
-            </label>
-            <button>Save policy</button>
+            <div className="flex flex-wrap items-center gap-5">
+              <label className="text-xs font-semibold text-espresso-800 flex items-center gap-2">
+                <span>Keep activity logs for:</span>
+                <select
+                  name="days"
+                  defaultValue={data.policy.retention || 0}
+                  className="px-2.5 py-1.5 rounded-lg border border-sand-300 bg-white text-xs font-semibold text-espresso-900"
+                >
+                  <option value="0">Keep forever (all logs)</option>
+                  {[30, 90, 365].map((n) => (
+                    <option value={n} key={n}>
+                      {n} days
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className={`text-xs font-semibold flex items-center gap-2 ${data.smsReady ? 'text-espresso-800' : 'text-espresso-400'}`}>
+                <input
+                  style={{ display: 'inline', width: 16, height: 16 }}
+                  name="sms"
+                  type="checkbox"
+                  defaultChecked={!!data.policy.sms}
+                  disabled={!data.smsReady}
+                />
+                <span>
+                  Send SMS when a new SOS starts
+                  {!data.smsReady && ' (requires SMS setup)'}
+                </span>
+              </label>
+            </div>
+
+            <button type="submit" className="secondary-action">
+              Save policy
+            </button>
           </form>
         </>
       )}

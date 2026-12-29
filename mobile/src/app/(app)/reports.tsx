@@ -21,12 +21,20 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { TopBar } from '../../components/TopBar';
 import { useAuth } from '../../context/AuthContext';
 import { reportApi } from '../../services/reportApi';
+import { communityApi, CommunityWatchItem } from '../../services/communityApi';
 import { IncidentReport, ReportMedia } from '../../types/report';
 import { colors, fonts, radii, spacing } from '../../theme/tokens';
 
 export default function ReportsScreen() {
   const { user } = useAuth();
+  const [section, setSection] = useState<'incident' | 'community'>('incident');
   const [reports, setReports] = useState<IncidentReport[]>([]);
+  const [communityItems, setCommunityItems] = useState<CommunityWatchItem[]>([]);
+  const [loadingCommunity, setLoadingCommunity] = useState(false);
+  const [endorsingId, setEndorsingId] = useState<string | null>(null);
+  const [cwTitle, setCwTitle] = useState('');
+  const [cwLocation, setCwLocation] = useState('');
+  const [cwSubmitting, setCwSubmitting] = useState(false);
   const [description, setDescription] = useState('');
   const [locationText, setLocationText] = useState('');
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -35,9 +43,75 @@ export default function ReportsScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const loadCommunity = async () => {
+    setLoadingCommunity(true);
+    try {
+      const items = await communityApi.getFeed();
+      setCommunityItems(items);
+    } catch {
+      // keep existing items on transient network error
+    } finally {
+      setLoadingCommunity(false);
+    }
+  };
+
   useEffect(() => {
     void reportApi.listReports().then(setReports);
+    void loadCommunity();
   }, []);
+
+  const handleEndorse = async (item: CommunityWatchItem) => {
+    const uid = user?.studentId || 'STU2026001';
+    setEndorsingId(item.id);
+    try {
+      const res = await communityApi.endorse(item.id, uid);
+      if (res?.alreadyUpvoted) {
+        Alert.alert('Already endorsed', 'You have already endorsed this safety report.');
+      } else {
+        setCommunityItems((prev) =>
+          prev.map((c) =>
+            c.id === item.id
+              ? {
+                  ...c,
+                  upvotes_count: res.upvotes_count ?? c.upvotes_count + 1,
+                  upvoted_by_users: [...(c.upvoted_by_users || []), uid],
+                  status: res.status || c.status,
+                  verification_update: res.verification_update || c.verification_update,
+                }
+              : c,
+          ),
+        );
+      }
+    } catch (err) {
+      Alert.alert('Endorse failed', err instanceof Error ? err.message : 'Unable to endorse.');
+    } finally {
+      setEndorsingId(null);
+    }
+  };
+
+  const handlePostCommunity = async () => {
+    if (!cwTitle.trim() || !cwLocation.trim()) {
+      Alert.alert('Missing details', 'Please enter a title and campus location.');
+      return;
+    }
+    setCwSubmitting(true);
+    try {
+      await communityApi.reportHazard({
+        title: cwTitle.trim(),
+        location: cwLocation.trim(),
+        category: 'Safety Hazard',
+        severity: 'Medium Risk',
+      });
+      setCwTitle('');
+      setCwLocation('');
+      await loadCommunity();
+      Alert.alert('Posted', 'Your report is now live on Community Watch for students to endorse.');
+    } catch (err) {
+      Alert.alert('Post failed', err instanceof Error ? err.message : 'Unable to post.');
+    } finally {
+      setCwSubmitting(false);
+    }
+  };
 
   const handleUseCurrentLocation = async () => {
     try {
@@ -140,6 +214,105 @@ export default function ReportsScreen() {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
+        <View style={styles.segmentRow}>
+          <Pressable
+            onPress={() => setSection('incident')}
+            style={[styles.segmentBtn, section === 'incident' && styles.segmentBtnActive]}
+          >
+            <Text style={[styles.segmentText, section === 'incident' && styles.segmentTextActive]}>
+              Incident Report
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setSection('community');
+              void loadCommunity();
+            }}
+            style={[styles.segmentBtn, section === 'community' && styles.segmentBtnActive]}
+          >
+            <Text style={[styles.segmentText, section === 'community' && styles.segmentTextActive]}>
+              Community Watch ({communityItems.length})
+            </Text>
+          </Pressable>
+        </View>
+
+        {section === 'community' ? (
+          <>
+            <AnimatedCard variant="light" delayMs={40}>
+              <Text style={styles.anonTitle}>Report to Community Watch</Text>
+              <Text style={styles.anonSub}>
+                Students can endorse hazards (+1). 3+ endorsements auto-escalate to QRT Priority.
+              </Text>
+              <Text style={styles.label}>Issue Title</Text>
+              <TextInput
+                value={cwTitle}
+                onChangeText={setCwTitle}
+                placeholder="e.g. Flickering light near Library Gate"
+                placeholderTextColor={colors.textSecondary}
+                style={styles.input}
+              />
+              <Text style={styles.label}>Campus Location</Text>
+              <TextInput
+                value={cwLocation}
+                onChangeText={setCwLocation}
+                placeholder="e.g. North Library Walkway"
+                placeholderTextColor={colors.textSecondary}
+                style={styles.input}
+              />
+              <PrimaryButton
+                label="Post to Community Watch"
+                onPress={handlePostCommunity}
+                loading={cwSubmitting}
+                style={styles.submitBtn}
+              />
+            </AnimatedCard>
+
+            <View style={styles.cwHeaderRow}>
+              <Text style={styles.sectionTitle}>Student-Endorsed Cases</Text>
+              <Pressable onPress={() => void loadCommunity()}>
+                <Text style={styles.gpsLink}>{loadingCommunity ? 'Refreshing...' : 'Refresh'}</Text>
+              </Pressable>
+            </View>
+
+            {communityItems.map((item, idx) => {
+              const uid = user?.studentId || 'STU2026001';
+              const endorsed = (item.upvoted_by_users || []).includes(uid);
+              return (
+                <AnimatedCard key={item.id} variant="dark" delayMs={60 + idx * 40}>
+                  <View style={styles.reportHeader}>
+                    <Text style={styles.reportStatus}>{item.status}</Text>
+                    <Text style={styles.reportMode}>{item.severity}</Text>
+                  </View>
+                  <Text style={styles.reportDesc}>{item.title}</Text>
+                  <Text style={styles.reportMeta}>{item.location} · {item.category}</Text>
+                  {item.verification_update ? (
+                    <Text style={styles.cwUpdateText}>{item.verification_update}</Text>
+                  ) : null}
+                  <View style={styles.cwFooter}>
+                    <Text style={styles.cwCountText}>
+                      {item.upvotes_count} student endorsements
+                    </Text>
+                    <Pressable
+                      disabled={endorsed || endorsingId === item.id}
+                      onPress={() => void handleEndorse(item)}
+                      style={[styles.endorseBtn, endorsed && styles.endorseBtnDone]}
+                    >
+                      <Ionicons
+                        name={endorsed ? 'checkmark-circle' : 'thumbs-up-outline'}
+                        size={16}
+                        color={endorsed ? '#10B981' : '#FFFFFF'}
+                      />
+                      <Text style={styles.endorseBtnText}>
+                        {endorsed ? 'Endorsed' : endorsingId === item.id ? 'Saving...' : 'Endorse (+1)'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </AnimatedCard>
+              );
+            })}
+          </>
+        ) : (
+          <>
         <AnimatedCard variant="light" delayMs={40}>
           <View style={styles.anonRow}>
             <View style={styles.anonInfo}>
@@ -229,6 +402,8 @@ export default function ReportsScreen() {
             <Text style={styles.reportMeta}>{item.locationText}</Text>
           </AnimatedCard>
         ))}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -406,5 +581,76 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 12,
     color: colors.textMutedOnDark,
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: colors.lightCard,
+    padding: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  segmentBtnActive: {
+    backgroundColor: colors.accent,
+  },
+  segmentText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  segmentTextActive: {
+    color: '#FFFFFF',
+  },
+  cwHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  cwUpdateText: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: '#CBD5E1',
+    marginTop: 6,
+  },
+  cwFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.1)',
+  },
+  cwCountText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    color: '#FBBF24',
+  },
+  endorseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  endorseBtnDone: {
+    backgroundColor: 'rgba(16,185,129,0.18)',
+    borderWidth: 1,
+    borderColor: '#10B981',
+  },
+  endorseBtnText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    color: '#FFFFFF',
   },
 });

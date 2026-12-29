@@ -88,12 +88,14 @@ router.get('/operations', async (req, res) => {
     if ((await campus(s.id)) === key) sessions.push(s);
   }
   const dbCheck = await dbGet('SELECT 1 AS ok');
+  const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER && process.env.EMERGENCY_RECIPIENT_PHONE);
+  const greenApiReady = Boolean(process.env.GREENAPI_ID_INSTANCE && process.env.GREENAPI_API_TOKEN_INSTANCE && process.env.EMERGENCY_RECIPIENT_PHONE);
   res.json({
     policy,
     events,
     sessions,
     database: dbCheck?.ok ?? 1,
-    smsReady: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER && process.env.EMERGENCY_RECIPIENT_PHONE),
+    smsReady: twilioReady || greenApiReady,
   });
 });
 

@@ -1,6 +1,6 @@
 import { OperationsAdmin } from './CampusOperations';
 import { useEffect, useState } from 'react';
-import { FileWarning, MapPin, RefreshCw } from 'lucide-react';
+import { FileWarning, MapPin, RefreshCw, Trash2 } from 'lucide-react';
 import { staffRequest } from '../../api/client';
 
 type IncidentItem = {
@@ -16,11 +16,35 @@ type IncidentItem = {
 
 export function SystemAdminHome() {
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
+  const [clearing, setClearing] = useState(false);
 
   const loadIncidents = () => {
     staffRequest('/incidents/anonymous')
       .then((res) => setIncidents(Array.isArray(res?.incidents) ? res.incidents : []))
       .catch(() => {});
+  };
+
+  const clearAllIncidents = async () => {
+    if (clearing || incidents.length === 0) return;
+    if (!window.confirm(`Clear all ${incidents.length} previous student incident report(s)?`)) return;
+    setClearing(true);
+    try {
+      await staffRequest('/incidents/anonymous', { method: 'DELETE' });
+      setIncidents([]);
+    } catch {
+      loadIncidents();
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const clearOneIncident = async (id: string) => {
+    try {
+      await staffRequest(`/incidents/anonymous/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setIncidents((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      loadIncidents();
+    }
   };
 
   useEffect(() => {
@@ -32,16 +56,29 @@ export function SystemAdminHome() {
   return (
     <div className="admin-home space-y-6">
       <section className="safety-panel space-y-3" aria-label="Student incident reports">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-lg font-bold text-espresso-900">
               <FileWarning size={20} className="text-terracotta-600" /> Student Incident Reports ({incidents.length})
             </h3>
             <p className="text-xs text-espresso-600">Reports submitted from the mobile app, including anonymous reports.</p>
           </div>
-          <button type="button" onClick={loadIncidents} className="secondary-action" aria-label="Refresh incident reports">
-            <RefreshCw size={15} /> Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            {incidents.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void clearAllIncidents()}
+                disabled={clearing}
+                className="secondary-action text-crimson-700 border-crimson-200 hover:bg-crimson-50"
+                aria-label="Clear previous student incidents"
+              >
+                <Trash2 size={15} /> {clearing ? 'Clearing…' : 'Clear Previous'}
+              </button>
+            )}
+            <button type="button" onClick={loadIncidents} className="secondary-action" aria-label="Refresh incident reports">
+              <RefreshCw size={15} /> Refresh
+            </button>
+          </div>
         </div>
 
         {incidents.length === 0 ? (
@@ -60,9 +97,20 @@ export function SystemAdminHome() {
                       </span>
                     )}
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
-                    {item.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
+                      {item.status}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void clearOneIncident(item.id)}
+                      className="p-1.5 rounded-lg text-espresso-500 hover:text-crimson-700 hover:bg-crimson-50 transition-colors"
+                      aria-label={`Clear incident ${item.id}`}
+                      title="Clear incident"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
                 <p className="text-xs text-espresso-700 flex items-center gap-1.5">
                   <MapPin size={13} className="text-crimson-500 shrink-0" /> {item.location} · {item.date_reported}

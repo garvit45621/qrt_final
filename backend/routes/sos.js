@@ -79,7 +79,12 @@ router.param('id', async (req, res, next, id) => {
     }
     if (req.staff) {
       const alert = await dbGet('SELECT * FROM sos_alerts WHERE id=?', [id]);
-      if (!(await visible(req, alert))) {
+      if (req.method === 'POST' && req.path.endsWith('/resolve') && req.staff.role === 'qrt') {
+        const assigned = await dbGet('SELECT 1 FROM qrt_assignments WHERE emergency_id=? AND responder_id=?', [id, req.staff.id]);
+        if (!alert || Boolean(alert.demo_only) !== (await demoMode(req)) || !assigned) {
+          return res.status(404).json({ error: 'Alert unavailable' });
+        }
+      } else if (!(await visible(req, alert))) {
         return res.status(404).json({ error: 'Alert unavailable' });
       }
     }
@@ -380,13 +385,19 @@ router.get('/track-progress', async (req, res) => {
         return null;
       };
 
-      const ackAt = findEventAt('acknowledged') || (alert.status !== 'ACTIVE_DISPATCH' ? findAsgHistoryAt('assigned') : null);
-      const assignedAt = findAsgHistoryAt('assigned') || findEventAt('assigned');
-      const acceptedAt = findAsgHistoryAt('accepted') || findEventAt('accepted');
-      const enRouteAt = findAsgHistoryAt('en_route') || findEventAt('en_route');
-      const arrivedAt = findAsgHistoryAt('arrived') || findEventAt('arrived');
-      const resolvedAt = alert.status === 'RESOLVED' ? (findAsgHistoryAt('resolved') || findEventAt('RESOLVED') || toIso(activeAsg?.updated_at)) : null;
-      const cancelledAt = alert.status === 'CANCELLED' ? (findEventAt('CANCELLED') || toIso(activeAsg?.updated_at)) : null;
+      const statusOrder = ['assigned', 'accepted', 'en_route', 'arrived', 'resolved'];
+      const activeIdx = activeAsg ? statusOrder.indexOf(activeAsg.status) : -1;
+      const asgFallbackAt = toIso(activeAsg?.updated_at) || toIso(activeAsg?.created_at);
+
+      const ackAt =
+        findEventAt('acknowledged') ||
+        (alert.status !== 'ACTIVE_DISPATCH' ? findAsgHistoryAt('assigned') || createdIso : null);
+      const assignedAt = findAsgHistoryAt('assigned') || findEventAt('assigned') || (activeIdx >= 0 ? toIso(activeAsg?.created_at) : null);
+      const acceptedAt = findAsgHistoryAt('accepted') || findEventAt('accepted') || (activeIdx >= 1 ? asgFallbackAt : null);
+      const enRouteAt = findAsgHistoryAt('en_route') || findEventAt('en_route') || (activeIdx >= 2 ? asgFallbackAt : null);
+      const arrivedAt = findAsgHistoryAt('arrived') || findEventAt('arrived') || (activeIdx >= 3 ? asgFallbackAt : null);
+      const resolvedAt = alert.status === 'RESOLVED' ? (findAsgHistoryAt('resolved') || findEventAt('RESOLVED') || asgFallbackAt || createdIso) : null;
+      const cancelledAt = alert.status === 'CANCELLED' ? (findEventAt('CANCELLED') || asgFallbackAt || createdIso) : null;
       const agnesAt = findEventAt('agnes_plan_generated');
       const reassigned = asgs.length > 1 || asgs.some((a) => a.status === 'rejected');
 
@@ -492,44 +503,54 @@ router.post('/trigger', async (req, res) => {
   };
 
   try {
+    const hasVoiceInput = Boolean(
+      req.body.audio_base64 ||
+      req.body.wav_base64 ||
+      (req.body.voice_transcript && String(req.body.voice_transcript).trim()),
+    );
     let acousticTriage = null;
     let screamPrediction = null;
-    if (req.body.audio_base64 || req.body.wav_base64) {
-      try {
-        const wavBuf = Buffer.from(String(req.body.audio_base64 || req.body.wav_base64), 'base64');
-        const pred = predictScreamFromWav(wavBuf);
-        if (!pred.error) screamPrediction = pred;
-      } catch (e) {
-        console.warn('[SCREAM MODEL]', e.message);
+    let triagePayload = null;
+    let agnesContext = req.body.agnes_context || '';
+
+    if (hasVoiceInput) {
+      if (req.body.audio_base64 || req.body.wav_base64) {
+        try {
+          const wavBuf = Buffer.from(String(req.body.audio_base64 || req.body.wav_base64), 'base64');
+          const pred = predictScreamFromWav(wavBuf);
+          if (!pred.error) screamPrediction = pred;
+        } catch (e) {
+          console.warn('[SCREAM MODEL]', e.message);
+        }
       }
+      try {
+        acousticTriage = await Promise.race([
+          classifyAcousticDistressTelemetry({
+            audioTranscript: req.body.voice_transcript || '',
+            soundEventDescription: screamPrediction
+              ? `Trained Scream Model: ${screamPrediction.threat_level} (${Math.round((screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) * 100)}%)`
+              : 'Mobile Voice SOS Trigger',
+            decibelSpike: req.body.decibel_spike !== undefined ? Number(req.body.decibel_spike) : (screamPrediction?.is_scream ? 88 : 75),
+            frequencyProfile: screamPrediction ? 'trained_scream_mlp' : 'mobile_mic_distress',
+            durationSeconds: 3,
+          }),
+          new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+      } catch (triageErr) {
+        console.warn('[AGNES ACOUSTIC TRIAGE]', triageErr.message);
+      }
+      const effectiveThreatLevel = screamPrediction?.threat_level || acousticTriage?.threat_level || 'HIGH';
+      const rawProb = screamPrediction ? (screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) : null;
+      const aiScore = rawProb !== null
+        ? Math.round(Math.max(30, Math.min(99, rawProb * 100)))
+        : effectiveThreatLevel === 'CODE_RED_CRITICAL' ? 96
+        : effectiveThreatLevel === 'HIGH' ? 82
+        : effectiveThreatLevel === 'ELEVATED' ? 64
+        : 40;
+      const directive = acousticTriage?.tactical_directive || acousticTriage?.recommended_response || 'Dispatch QRT unit and verify caller safety.';
+      agnesContext = req.body.agnes_context || `Voice Threat: ${effectiveThreatLevel} (AI Score ${aiScore}/100)`;
+      triagePayload = JSON.stringify({ threat_level: effectiveThreatLevel, ai_score: aiScore, directive });
     }
-    try {
-      acousticTriage = await Promise.race([
-        classifyAcousticDistressTelemetry({
-          audioTranscript: req.body.voice_transcript || '',
-          soundEventDescription: screamPrediction
-            ? `Trained Scream Model: ${screamPrediction.threat_level} (${Math.round((screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) * 100)}%)`
-            : (req.body.voice_transcript ? 'Mobile Voice SOS Trigger' : 'Mobile SOS Emergency Trigger'),
-          decibelSpike: req.body.decibel_spike !== undefined ? Number(req.body.decibel_spike) : (screamPrediction?.is_scream ? 88 : 75),
-          frequencyProfile: screamPrediction ? 'trained_scream_mlp' : 'mobile_mic_distress',
-          durationSeconds: 3,
-        }),
-        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
-      ]);
-    } catch (triageErr) {
-      console.warn('[AGNES ACOUSTIC TRIAGE]', triageErr.message);
-    }
-    const effectiveThreatLevel = screamPrediction?.threat_level || acousticTriage?.threat_level || 'HIGH';
-    const rawProb = screamPrediction ? (screamPrediction.personal_voice_probability ?? screamPrediction.scream_probability) : null;
-    const aiScore = rawProb !== null
-      ? Math.round(Math.max(30, Math.min(99, rawProb * 100)))
-      : effectiveThreatLevel === 'CODE_RED_CRITICAL' ? 96
-      : effectiveThreatLevel === 'HIGH' ? 82
-      : effectiveThreatLevel === 'ELEVATED' ? 64
-      : 40;
-    const directive = acousticTriage?.tactical_directive || acousticTriage?.recommended_response || 'Dispatch QRT unit and verify caller safety.';
-    const agnesContext = req.body.agnes_context || `Voice Threat: ${effectiveThreatLevel} (AI Score ${aiScore}/100)`;
-    const triagePayload = JSON.stringify({ threat_level: effectiveThreatLevel, ai_score: aiScore, directive });
 
     await Promise.all([
       dbRun(
@@ -635,6 +656,7 @@ router.post('/:id/acknowledge', async (req, res) => {
     if (!info.changes) return res.status(404).json({ error: 'Active SOS alert not found' });
     try { await dbRun('UPDATE qrt_assignments SET updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ?', [id]); } catch {}
     await record(id, req.staff.id, 'acknowledged');
+    void notifyTracking(id);
     return res.json({ success: true, status: 'ACKNOWLEDGED', message: `SOS ${id} marked as ACKNOWLEDGED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -645,16 +667,24 @@ router.post('/:id/resolve', async (req, res) => {
   const { id } = req.params;
   try {
     const isDemo = (await demoMode(req)) ? 1 : 0;
-    const info = await dbRun(
-      "UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')",
-      [id, isDemo],
-    );
-    if (!info.changes) return res.status(404).json({ error: 'SOS alert not found.' });
+    const existing = await dbGet('SELECT status FROM sos_alerts WHERE id = ? AND demo_only = ?', [id, isDemo]);
+    if (!existing) return res.status(404).json({ error: 'SOS alert not found.' });
+    if (existing.status === 'CANCELLED') return res.status(409).json({ error: 'SOS was cancelled by the student.' });
+
+    if (existing.status !== 'RESOLVED') {
+      await dbRun(
+        "UPDATE sos_alerts SET status = 'RESOLVED' WHERE id = ? AND demo_only = ? AND status NOT IN ('CANCELLED','RESOLVED')",
+        [id, isDemo],
+      );
+      await record(id, req.staff.id, 'RESOLVED');
+      void sendGreenApiWhatsApp('Suraksha SOS ' + id + ' resolved.');
+    }
     try {
       await dbRun("UPDATE qrt_assignments SET status = 'resolved', updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ? AND status NOT IN ('resolved', 'rejected')", [id]);
+      await dbRun("UPDATE incidents SET status = 'Resolved', status_step = 5 WHERE id = ?", [id]);
     } catch {}
-    void sendGreenApiWhatsApp('Suraksha SOS ' + id + ' resolved.');
     await stopTracking(id, req.staff.id);
+    void notifyTracking(id);
     return res.json({ success: true, message: `SOS ${id} marked as RESOLVED.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -674,6 +704,7 @@ router.post('/:id/cancel', async (req, res) => {
       await dbRun("UPDATE qrt_assignments SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE emergency_id = ? AND status NOT IN ('resolved', 'rejected')", [id]);
     } catch {}
     await stopTracking(id, req.staff?.id || id);
+    void notifyTracking(id);
     return res.json({ success: true, message: `SOS ${id} cancelled.` });
   } catch (error) {
     return res.status(500).json({ error: error.message });
