@@ -29,14 +29,84 @@
 
 ---
 
+## System Architecture
+
+```mermaid
+flowchart TB
+  subgraph U["1 · Users"]
+    QRT["QRT, Security Officers & Admin"]
+    STU["Students"]
+  end
+
+  subgraph A["2 · Client Applications"]
+    MOB["Mobile App<br/>Expo React Native (Student & QRT)"]
+    WEB["Web Portals<br/>React 19 + Vite + Leaflet (Vercel)"]
+  end
+
+  subgraph S["3 · Backend Server (Node.js + Express 5)"]
+    API["REST API<br/>/api/sos, /assignments, /agnes, /analytics"]
+    WS["WebSocket Server<br/>/api/tracking/socket (Live Tracking)"]
+    AUTH["Auth & Roles<br/>Bearer Sessions + Campus Isolation"]
+  end
+
+  subgraph F["4 · Core Features & Hybrid AI"]
+    SCR["Acoustic Scream AI<br/>512-pt FFT + 3-Layer MLP (Voice SOS)"]
+    INC["Incidents & Heatmaps<br/>Anonymous Reports + Dark Spots"]
+    COM["Community Watch<br/>Endorsements (+1) & Feedback"]
+    SOS["SOS Dispatch<br/>1-Touch, Voice & Nearest QRT"]
+    AGN["Agnes Medical & Copilot<br/>agnes-3.0-pro + 4.5k Campus ML"]
+    PLN["Rescue & SafeWalk Planner<br/>Haversine + Lumen Routing"]
+  end
+
+  subgraph D["5 · Data & ML Models"]
+    DB[("PostgreSQL (Render)<br/>& SQLite Fallback")]
+    ML[("Trained JSON Models<br/>medical_assistant.json (98.78%)<br/>scream_detector.json (0.895 AUC)")]
+  end
+
+  subgraph E["6 · External Gateways"]
+    WA["WhatsApp<br/>Green API & Baileys"]
+    SMS["Twilio<br/>SMS & Verification"]
+    LLM["Agnes AI API<br/>agnes-3.0-pro"]
+    MAP["OpenStreetMap /<br/>Leaflet Tiles"]
+  end
+
+  QRT --> MOB
+  QRT --> WEB
+  STU --> MOB
+  MOB --> API
+  WEB --> API
+  WEB <--> WS
+  API --> AUTH
+  AUTH --> SOS
+  AUTH --> INC
+  AUTH --> COM
+  AUTH --> PLN
+  SOS --> SCR
+  SOS --> AGN
+  SOS --> DB
+  INC --> DB
+  COM --> DB
+  SCR --> ML
+  AGN --> ML
+  AGN --> LLM
+  SOS --> WA
+  SOS --> SMS
+  PLN --> MAP
+  WEB --> MAP
+```
+
+---
+
 ## Tech Stack
 
 | Layer | Technologies |
 | --- | --- |
-| **Frontend** | React 19, TypeScript, Vite 6, Tailwind CSS 3, Framer Motion, Lucide React |
-| **Backend** | Node.js (ESM), Express 5, Better-SQLite3 (`database.sqlite`) |
-| **Messaging** | `@whiskeysockets/baileys`, Green API, Twilio SDK |
-| **AI Gateway** | Agnes AI (`/v1/chat/completions`, configurable model/base URL) + deterministic fallback engine |
+| **Web Portals** | React 19, TypeScript, Vite 6, Tailwind CSS 3, Framer Motion, Leaflet, Lucide React |
+| **Mobile App** | React Native, Expo (`~58`), Expo Router, `react-native-maps`, `expo-speech-recognition`, `expo-location`, `expo-sensors` |
+| **Backend & Real-Time** | Node.js (`>=22`, ESM), Express 5, WebSockets (`ws`), `pdfkit` |
+| **Databases** | Render Managed PostgreSQL (`pg`) + SQLite (`better-sqlite3`) fallback via unified adapter |
+| **AI & ML Stack** | **Agnes 3.0 Pro** (`agnes-3.0-pro`) + **Campus Medical ML** (`campus-tfidf-logreg-v2`, `4,500` cases, `98.78%` acc) + **Acoustic Scream MLP** (`3,493` WAV clips, `85.84%` acc, `0.895` ROC–AUC) + Haversine Rescue Solver |
+| **Messaging** | Green API (WhatsApp), `@whiskeysockets/baileys`, Twilio SDK (SMS) |
 | **Deployment** | Vercel frontend ([vercel.json](vercel.json) proxying `/api/*` to Render backend) |
 
 ---
