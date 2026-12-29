@@ -81,24 +81,70 @@ export function AccountPages({ mode, onLogin }: Props) {
       <a className="sa-brand" href="/" aria-label="Suraksha home"><SurakshaMark size={39}/><span>Suraksha</span></a>
       <header className="sa-heading"><h1>{signup ? 'Create Account' : recovery ? 'Reset password' : mode === 'admin' ? 'Admin sign in' : 'Welcome back'}</h1><p>{signup ? 'A safer campus starts with you.' : recovery ? 'Recover access to your account.' : 'Your safety, our priority.'}</p></header>
       {error && <p className="sa-error" role="alert">{error}</p>}{message && <p className="sa-message" role="status">{message}</p>}
-      {!signup && !recovery && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', marginBottom: '1rem' }}>
-          {demoAccounts.map(account => (
-            <button key={account.role} type="button" disabled={busy} onClick={() => directDemoLogin(account)} style={{ padding: '0.6rem 0.75rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#faf5ee', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left', color: '#1f1b16' }}>
-              Direct login: {account.label}
-            </button>
-          ))}
-          <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', gridColumn: 'span 2' }}>
-            <select aria-label="Select QRT unit" value={selectedQrtId} onChange={e => setSelectedQrtId(e.target.value)} disabled={busy} style={{ padding: '0.55rem 0.5rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#1f1b16' }}>
-              {qrtDemoIds.map(qid => <option key={qid} value={qid}>{qid}</option>)}
-            </select>
-            <button type="button" disabled={busy} onClick={() => directDemoLogin({ role: 'qrt', label: selectedQrtId, id: selectedQrtId, passkey: 'qrt123', scope: 'personnel' })} style={{ flex: 1, padding: '0.6rem 0.75rem', borderRadius: '0.75rem', border: '1px solid #d6c8b8', background: '#faf5ee', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left', color: '#1f1b16' }}>
-              Direct login: QRT ({selectedQrtId})
-            </button>
+      {!signup && !recovery ? (
+        <div className="sa-portal-blocks" aria-label="Direct portal logins">
+          <button
+            type="button"
+            className="sa-portal-block"
+            disabled={busy}
+            onClick={() => directDemoLogin(demoAccounts[0])}
+          >
+            <div className="sa-portal-block-icon"><ShieldCheck size={22} strokeWidth={1.8} /></div>
+            <div className="sa-portal-block-body">
+              <strong>Security Officer</strong>
+              <span>Monitor SOS alerts, live campus map &amp; dispatch QRT units.</span>
+            </div>
+            <ArrowRight size={18} className="sa-portal-block-arrow" />
+          </button>
+
+          <button
+            type="button"
+            className="sa-portal-block"
+            disabled={busy}
+            onClick={() => directDemoLogin(demoAccounts[1])}
+          >
+            <div className="sa-portal-block-icon"><Building2 size={22} strokeWidth={1.8} /></div>
+            <div className="sa-portal-block-body">
+              <strong>Admin</strong>
+              <span>Track progress, safety heatmaps, user feedback &amp; analytics.</span>
+            </div>
+            <ArrowRight size={18} className="sa-portal-block-arrow" />
+          </button>
+
+          <div
+            role="button"
+            tabIndex={busy ? -1 : 0}
+            aria-disabled={busy}
+            className="sa-portal-block"
+            onClick={() => !busy && directDemoLogin({ role: 'qrt', label: selectedQrtId, id: selectedQrtId, passkey: 'qrt123', scope: 'personnel' })}
+            onKeyDown={(e) => {
+              if (!busy && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                directDemoLogin({ role: 'qrt', label: selectedQrtId, id: selectedQrtId, passkey: 'qrt123', scope: 'personnel' });
+              }
+            }}
+          >
+            <div className="sa-portal-block-icon"><Radio size={22} strokeWidth={1.8} /></div>
+            <div className="sa-portal-block-body">
+              <strong>QRT Responder</strong>
+              <span>Assigned SOS queue, Agnes Rescue Plan &amp; Medical AI.</span>
+              <div className="sa-portal-qrt-row" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                <select
+                  aria-label="Select QRT unit"
+                  className="sa-portal-qrt-select"
+                  value={selectedQrtId}
+                  onChange={e => setSelectedQrtId(e.target.value)}
+                  disabled={busy}
+                >
+                  {qrtDemoIds.map(qid => <option key={qid} value={qid}>{qid}</option>)}
+                </select>
+                <span style={{ fontSize: '11px', color: '#ac2141', fontWeight: 600 }}>Click block to open</span>
+              </div>
+            </div>
+            <ArrowRight size={18} className="sa-portal-block-arrow" />
           </div>
         </div>
-      )}
-      {complete ? <a className="sa-primary" href="/login">Continue to sign in <ArrowRight size={17}/></a> : signup && !step ? <>
+      ) : complete ? <a className="sa-primary" href="/login">Continue to sign in <ArrowRight size={17}/></a> : signup && !step ? <>
         <fieldset className="sa-roles"><legend>How will you use Suraksha?</legend><div className="sa-role-grid">{roles.map(({ id, title, description, icon: Icon }) => <label key={id} className={'sa-role' + (role === id ? ' selected' : '')}><input type="radio" name="role" value={id} checked={role === id} onChange={() => setRole(id)}/><Icon size={24} strokeWidth={1.6}/><strong>{title}</strong><span>{description}</span>{role === id && <Check className="sa-check" size={17}/>}</label>)}</div></fieldset>
         <button className="sa-primary" disabled={!role} onClick={() => setStep(1)}>Continue <ArrowRight size={17}/></button>
       </> : <form onSubmit={submit} aria-busy={busy} className="sa-form">
@@ -111,7 +157,6 @@ export function AccountPages({ mode, onLogin }: Props) {
         {!signup && !recovery && <a className="sa-forgot" href="/forgot-password">Forgot password?</a>}
         <button className="sa-primary" disabled={busy} type="submit">{busy ? 'Please wait…' : signup ? 'Create Account' : recovery ? requestId ? 'Reset password' : 'Send code' : 'Sign In'}<ArrowRight size={17}/></button>
       </form>}
-      {!signup && !recovery && <><div className="sa-admin"><a href={mode === 'admin' ? '/login' : '/admin/login'}>{mode === 'admin' ? 'Back to personnel sign in' : 'Sign In as Admin'}</a></div><p className="sa-switch">New to Suraksha? <a href="/signup">Create Account</a></p></>}
       {(signup || recovery) && <p className="sa-switch">Already have an account? <a href="/login">Sign In</a></p>}
       <footer className="sa-footer"><ShieldCheck size={14}/> Campus safety, connected.</footer>
     </main>
