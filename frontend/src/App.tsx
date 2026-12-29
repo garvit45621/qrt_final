@@ -127,7 +127,21 @@ function Workspace() {
     <div className="workspace-shell">
       {menuOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)}/>}
       <aside ref={sidebar} id="workspace-navigation" className={'workspace-sidebar' + (menuOpen ? ' open' : '')}>
-        <div className="sidebar-brand"><div className="brand-lockup"><span className="brand-mark"><SurakshaMark size={32}/></span><span><strong>Suraksha</strong><small>Personnel workspace</small></span></div>
+        <div className="sidebar-brand">
+          <a
+            href="/"
+            className="brand-lockup"
+            aria-label="Suraksha home"
+            style={{ textDecoration: 'none', color: 'inherit', cursor: 'pointer' }}
+            onClick={(e) => {
+              e.preventDefault();
+              logout();
+              window.history.replaceState(null, '', '/');
+            }}
+          >
+            <span className="brand-mark"><SurakshaMark size={32}/></span>
+            <span><strong>Suraksha</strong><small>Personnel workspace</small></span>
+          </a>
           <button className="mobile-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={20}/></button>
         </div>
         <div className="sidebar-section-label">Workspace</div>
