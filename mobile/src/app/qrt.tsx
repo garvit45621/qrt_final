@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   Linking,
   Modal,
   Pressable,
@@ -18,7 +20,18 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { qrtApi, QrtSession } from '../services/qrtApi';
+
+function getMedSpeechModule() {
+  try {
+    if (!requireOptionalNativeModule('ExpoSpeechRecognition')) return null;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-speech-recognition').ExpoSpeechRecognitionModule;
+  } catch {
+    return null;
+  }
+}
 
 const ORANGE = '#FF692E';
 const DARK = '#0A0D12';
@@ -81,6 +94,77 @@ export default function QrtMobilePortal() {
   const [activeTab, setActiveTab] = useState<'assignments' | 'agnes' | 'medical'>('assignments');
   const [medInput, setMedInput] = useState('');
   const [medBusy, setMedBusy] = useState(false);
+  const [medListening, setMedListening] = useState(false);
+  const medSpeechSubsRef = useRef<Array<{ remove: () => void }>>([]);
+  const orbPulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const duration = medListening ? 700 : 1600;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(orbPulse, { toValue: medListening ? 1.16 : 1.08, duration, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(orbPulse, { toValue: 1.0, duration, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [orbPulse, medListening]);
+
+  const stopMedVoice = useCallback(() => {
+    medSpeechSubsRef.current.forEach((s) => {
+      try { s.remove(); } catch {}
+    });
+    medSpeechSubsRef.current = [];
+    try { getMedSpeechModule()?.stop?.(); } catch {}
+    setMedListening(false);
+  }, []);
+
+  useEffect(() => () => stopMedVoice(), [stopMedVoice]);
+
+  const toggleMedVoice = async () => {
+    if (medListening) {
+      stopMedVoice();
+      return;
+    }
+    const speech = getMedSpeechModule();
+    if (!speech) {
+      Alert.alert(
+        'Voice input unavailable in Expo Go',
+        'Use a custom dev build for live microphone dictation, or type/tap a symptom pill below.',
+      );
+      return;
+    }
+    try {
+      const perm = await speech.requestPermissionsAsync();
+      if (!perm?.granted) {
+        Alert.alert('Microphone permission needed', 'Allow microphone & speech access to speak to Agnes AI.');
+        return;
+      }
+      stopMedVoice();
+      setMedListening(true);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+      const resSub = speech.addListener('result', (ev: any) => {
+        const transcript = String(ev?.results?.[0]?.transcript || '').trim();
+        if (transcript) setMedInput(transcript);
+        if (ev?.isFinal && transcript) {
+          stopMedVoice();
+          void askMedical(transcript);
+        }
+      });
+      const endSub = speech.addListener('end', () => {
+        stopMedVoice();
+      });
+      const errSub = speech.addListener('error', () => {
+        stopMedVoice();
+      });
+      medSpeechSubsRef.current = [resSub, endSub, errSub].filter(Boolean);
+      speech.start({ lang: 'en-US', interimResults: true, continuous: false });
+    } catch {
+      stopMedVoice();
+      Alert.alert('Voice error', 'Could not start speech recognition. Please type your symptom.');
+    }
+  };
   const [medMessages, setMedMessages] = useState<Array<{ id: string; role: 'user' | 'assistant'; text?: string; advice?: any }>>([
     {
       id: 'med-welcome',
@@ -755,64 +839,93 @@ export default function QrtMobilePortal() {
             </View>
           )
         ) : (
-          /* TAB 3: AGNES MEDICAL ASSISTANT CHATBOT */
-          <View style={{ gap: 12 }}>
-            <View style={styles.planCard}>
-              <Text style={styles.planCardLabel}>AGNES MEDICAL ASSISTANT</Text>
-              <Text style={styles.mutedText}>
-                Fast on-site first-aid guidance (Agnes AI + instant medical fallback).
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                {[
-                  'Unconscious / fainting',
-                  'Heavy bleeding',
-                  'Panic / breathing issue',
-                  'Fracture / fall injury',
-                  'Heatstroke / burn',
-                ].map((prompt) => (
-                  <Pressable
-                    key={prompt}
-                    disabled={medBusy}
-                    onPress={() => void askMedical(prompt)}
-                    style={{
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      borderRadius: 999,
-                      backgroundColor: '#FAF5EE',
-                      borderWidth: 1,
-                      borderColor: '#D6C8B8',
-                    }}
-                  >
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#1F1B16' }}>{prompt}</Text>
-                  </Pressable>
-                ))}
+          /* TAB 3: AGNES MEDICAL ASSISTANT CHATBOT (Exact MindBot Orb Screen in Orange) */
+          <View style={styles.medShell}>
+            {/* Top Bar: <  |  Speaking to Agnes AI  |  ... */}
+            <View style={styles.medTopBar}>
+              <Pressable onPress={() => setActiveTab('assignments')} style={styles.medCircleIconBtn}>
+                <Ionicons name="chevron-back" size={18} color="#E2E8F0" />
+              </Pressable>
+              <Text style={styles.medTopTitle}>Speaking to Agnes AI</Text>
+              <Pressable
+                onPress={() =>
+                  setMedMessages([
+                    { id: 'welcome', role: 'assistant', text: 'Agnes Medical Assistant ready. Tap a symptom or ask below.' },
+                  ])
+                }
+                style={styles.medCircleIconBtn}
+              >
+                <Ionicons name="ellipsis-horizontal" size={18} color="#E2E8F0" />
+              </Pressable>
+            </View>
+
+            <Text style={styles.medListeningText}>
+              {medBusy ? 'Analyzing symptoms…' : 'Ready to help…'}
+            </Text>
+
+            {/* Centerpiece Glowing Orange Orb */}
+            <View style={styles.medOrbStage}>
+              <Animated.View style={[styles.medOrbOuterHalo, { transform: [{ scale: orbPulse }] }]} />
+              <View style={styles.medOrbInnerHalo} />
+              <View style={styles.medOrbCore}>
+                <View style={styles.medOrbHighlight} />
               </View>
             </View>
 
-            {medMessages.map((m) =>
+            <Text style={styles.medPromptHeading}>What’s the emergency today?</Text>
+
+            {/* Compact Quick Symptom Pills */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.medPillsRow}
+            >
+              {[
+                { label: 'Fainting', query: 'Unconscious / fainting' },
+                { label: 'Bleeding', query: 'Heavy bleeding' },
+                { label: 'Breathing', query: 'Panic / breathing issue' },
+                { label: 'Fracture', query: 'Fracture / fall injury' },
+                { label: 'Burn / Heat', query: 'Heatstroke / burn' },
+              ].map((chip) => (
+                <Pressable
+                  key={chip.label}
+                  disabled={medBusy}
+                  onPress={() => void askMedical(chip.query)}
+                  style={styles.medPill}
+                >
+                  <Text style={styles.medPillText}>{chip.label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            {/* AI Responses */}
+            {medMessages.slice(1).map((m) =>
               m.role === 'user' ? (
-                <View key={m.id} style={{ alignSelf: 'flex-end', backgroundColor: DARK, padding: 12, borderRadius: 16, maxWidth: '85%' }}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 13 }}>{m.text}</Text>
+                <View key={m.id} style={styles.medUserBubble}>
+                  <Text style={styles.medUserBubbleText}>{m.text}</Text>
                 </View>
               ) : m.advice ? (
-                <View key={m.id} style={styles.planCard}>
+                <View key={m.id} style={styles.medBotCard}>
                   <View style={styles.cardTopRow}>
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#DC2626' }}>{m.advice.urgency}</Text>
-                    {m.advice.provider ? (
-                      <Text style={{ fontSize: 10, color: '#6E6359' }}>
-                        {m.advice.provider} · {m.advice.responseMs}ms
-                      </Text>
+                    <View style={styles.medUrgencyPill}>
+                      <Text style={styles.medUrgencyText}>{m.advice.urgency}</Text>
+                    </View>
+                    {m.advice.responseMs != null ? (
+                      <Text style={styles.medMetaText}>{m.advice.responseMs} ms</Text>
                     ) : null}
                   </View>
-                  <Text style={styles.studentName}>{m.advice.summary}</Text>
+                  <Text style={styles.medBotSummary}>{m.advice.summary}</Text>
                   {Array.isArray(m.advice.steps) &&
                     m.advice.steps.map((s: string, idx: number) => (
-                      <Text key={idx} style={styles.waypointText}>
-                        {idx + 1}. {s}
-                      </Text>
+                      <View key={idx} style={styles.medStepRow}>
+                        <View style={styles.medStepNum}>
+                          <Text style={styles.medStepNumText}>{idx + 1}</Text>
+                        </View>
+                        <Text style={styles.medStepText}>{s}</Text>
+                      </View>
                     ))}
                   {m.advice.disclaimer ? (
-                    <Text style={{ fontSize: 11, color: '#92400E', marginTop: 4 }}>{m.advice.disclaimer}</Text>
+                    <Text style={styles.medDisclaimer}>{m.advice.disclaimer}</Text>
                   ) : null}
                 </View>
               ) : (
@@ -820,22 +933,41 @@ export default function QrtMobilePortal() {
               ),
             )}
 
-            {medBusy ? <ActivityIndicator color={ORANGE} /> : null}
-
-            <View style={[styles.planCard, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+            {/* Input Pill */}
+            <View style={styles.medInputDock}>
               <TextInput
                 value={medInput}
                 onChangeText={setMedInput}
-                placeholder="Describe symptom or injury…"
-                placeholderTextColor="#8B7E74"
-                style={[styles.noteInput, { flex: 1 }]}
+                placeholder="Type symptom or injury…"
+                placeholderTextColor="#64748B"
+                style={styles.medDockInput}
               />
               <Pressable
                 disabled={medBusy || !medInput.trim()}
                 onPress={() => void askMedical(medInput)}
-                style={[styles.agnesBtn, { flex: 0, paddingHorizontal: 16 }]}
+                style={[styles.medSendCircle, (!medInput.trim() || medBusy) && { opacity: 0.45 }]}
               >
-                <Text style={styles.agnesBtnText}>Ask</Text>
+                <Ionicons name="arrow-up" size={16} color="#FFFFFF" />
+              </Pressable>
+            </View>
+
+            {/* Bottom Action Bar: Chat | Close */}
+            <View style={styles.medBottomActionRow}>
+              <Pressable
+                onPress={() => void askMedical('General emergency check')}
+                style={styles.medCircleIconBtn}
+              >
+                <Ionicons name="chatbubble-ellipses-outline" size={18} color="#E2E8F0" />
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  setMedMessages([
+                    { id: 'welcome', role: 'assistant', text: 'Agnes Medical Assistant ready. Tap a symptom or ask below.' },
+                  ])
+                }
+                style={styles.medCircleIconBtn}
+              >
+                <Ionicons name="close" size={18} color="#E2E8F0" />
               </Pressable>
             </View>
           </View>
@@ -1079,4 +1211,188 @@ const styles = StyleSheet.create({
     backgroundColor: '#FCF9F5',
   },
   noteSaved: { fontSize: 12, fontWeight: '700', color: '#059669' },
+  medShell: {
+    backgroundColor: '#07090E',
+    borderRadius: 28,
+    padding: 18,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: '#1B2230',
+  },
+  medTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  medCircleIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#111622',
+    borderWidth: 1,
+    borderColor: '#232C3F',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  medTopTitle: { fontSize: 15, fontWeight: '700', color: '#F8FAFC' },
+  medListeningText: { fontSize: 12, color: '#94A3B8', textAlign: 'center', marginTop: 2 },
+  medOrbStage: {
+    height: 190,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  medOrbOuterHalo: {
+    position: 'absolute',
+    width: 170,
+    height: 170,
+    borderRadius: 85,
+    backgroundColor: 'rgba(255, 105, 46, 0.16)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 105, 46, 0.45)',
+  },
+  medOrbInnerHalo: {
+    position: 'absolute',
+    width: 148,
+    height: 148,
+    borderRadius: 74,
+    backgroundColor: 'rgba(255, 105, 46, 0.28)',
+  },
+  medOrbCore: {
+    width: 130,
+    height: 130,
+    borderRadius: 65,
+    backgroundColor: ORANGE,
+    shadowColor: ORANGE,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 24,
+    overflow: 'hidden',
+  },
+  medOrbHighlight: {
+    position: 'absolute',
+    top: 14,
+    left: 18,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(255, 224, 194, 0.55)',
+  },
+  medPromptHeading: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#F8FAFC',
+    textAlign: 'center',
+  },
+  medBottomActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 4,
+  },
+  medMicOrbBtn: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: ORANGE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 4,
+    borderColor: 'rgba(255, 105, 46, 0.35)',
+    shadowColor: ORANGE,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 14,
+  },
+  medPillsRow: { gap: 8, paddingTop: 2 },
+  medPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#182030',
+    borderWidth: 1,
+    borderColor: '#2B364B',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  medPillText: { fontSize: 12, fontWeight: '700', color: '#F8FAFC' },
+  medChatHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  medChatTitle: { fontSize: 14, fontWeight: '800', color: '#F8FAFC' },
+  medChatSub: { fontSize: 11, color: '#94A3B8' },
+  medUserBubble: {
+    alignSelf: 'flex-end',
+    backgroundColor: ORANGE,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 18,
+    borderBottomRightRadius: 4,
+    maxWidth: '85%',
+  },
+  medUserBubbleText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  medBotCard: {
+    backgroundColor: '#131926',
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#253045',
+    gap: 8,
+  },
+  medUrgencyPill: {
+    backgroundColor: 'rgba(255, 105, 46, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 105, 46, 0.4)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    maxWidth: '80%',
+  },
+  medUrgencyText: { fontSize: 10, fontWeight: '800', color: '#FB923C' },
+  medMetaText: { fontSize: 11, color: '#94A3B8' },
+  medBotSummary: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  medStepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  medStepNum: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 105, 46, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  medStepNumText: { fontSize: 11, fontWeight: '800', color: ORANGE },
+  medStepText: { flex: 1, fontSize: 13, color: '#E2E8F0', lineHeight: 19 },
+  medDisclaimer: { fontSize: 11, color: '#FDBA74', marginTop: 4 },
+  medBusyRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
+  medInputDock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#131926',
+    borderWidth: 1,
+    borderColor: '#2B364B',
+    borderRadius: 999,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  medDockInput: {
+    flex: 1,
+    fontSize: 13,
+    color: '#FFFFFF',
+    paddingVertical: 6,
+  },
+  medSendCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: ORANGE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
