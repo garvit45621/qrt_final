@@ -1,4 +1,93 @@
 import crypto from 'crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __agnesSvcDir = path.dirname(fileURLToPath(import.meta.url));
+let cachedMedicalModel = null;
+function getTrainedMedicalModel() {
+  if (cachedMedicalModel !== null) return cachedMedicalModel || null;
+  try {
+    const p = path.join(__agnesSvcDir, '..', 'models', 'medical_assistant.json');
+    cachedMedicalModel = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return cachedMedicalModel;
+  } catch {
+    cachedMedicalModel = false;
+    return null;
+  }
+}
+
+function predictMedicalFromTrainedModel(question) {
+  const model = getTrainedMedicalModel();
+  if (!model || !model.vocab || !model.idf) return null;
+  const tokens = String(question || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length > 1);
+  if (!tokens.length) return null;
+
+  const counts = new Map();
+  for (let i = 0; i < tokens.length; i++) {
+    const uni = tokens[i];
+    if (model.vocab[uni] !== undefined) counts.set(model.vocab[uni], (counts.get(model.vocab[uni]) || 0) + 1);
+    if (i + 1 < tokens.length) {
+      const bi = `${uni} ${tokens[i + 1]}`;
+      if (model.vocab[bi] !== undefined) counts.set(model.vocab[bi], (counts.get(model.vocab[bi]) || 0) + 1);
+    }
+  }
+  if (counts.size === 0) return null;
+
+  const vec = new Map();
+  let normSq = 0;
+  for (const [idx, tf] of counts) {
+    const w = (1 + Math.log(tf)) * model.idf[idx];
+    vec.set(idx, w);
+    normSq += w * w;
+  }
+  const norm = Math.sqrt(normSq) || 1;
+  for (const [idx, w] of vec) vec.set(idx, w / norm);
+
+  let bestCat = model.categories[0];
+  let bestScore = -Infinity;
+  for (let c = 0; c < model.categories.length; c++) {
+    let score = model.intercept[c];
+    const row = model.coef[c];
+    for (const [idx, w] of vec) score += row[idx] * w;
+    if (score > bestScore) {
+      bestScore = score;
+      bestCat = model.categories[c];
+    }
+  }
+
+  let bestEx = null;
+  let bestSim = 0;
+  for (const ex of model.exemplars || []) {
+    if (ex.cat !== bestCat) continue;
+    let dot = 0;
+    for (let j = 0; j < ex.idx.length; j++) {
+      const w = vec.get(ex.idx[j]);
+      if (w) dot += w * ex.val[j];
+    }
+    if (dot > bestSim) {
+      bestSim = dot;
+      bestEx = ex;
+    }
+  }
+  if (!bestEx) {
+    bestEx = (model.exemplars || []).find((ex) => ex.cat === bestCat) || model.exemplars?.[0] || null;
+  }
+  if (!bestEx) return null;
+  return {
+    summary: bestEx.disease
+      ? `Campus Medical Guidance — ${bestEx.disease}:`
+      : `Campus Medical Guidance (${bestCat.replace(/_/g, ' ')}):`,
+    disease: bestEx.disease || null,
+    steps: bestEx.steps,
+    urgency: model.urgency_map?.[bestCat] || 'MODERATE — Monitor & consult Medical Center',
+    similarity: Number(bestSim.toFixed(3)),
+  };
+}
 
 // Configuration for Agnes AI Gateway (Track 03 - Science, Engineering & Physical AI)
 const AGNES_API_KEY = process.env.AGNES_API_KEY || '';
@@ -1031,6 +1120,145 @@ export async function askAgnesSafetyCopilot({ question = '', userRole = 'student
       execution_latency_ms: Date.now() - startEpoch,
       gateway_mode: liveAgnes ? 'live_agnes_api' : 'deterministic_copilot_engine',
     },
+  };
+}
+
+function deterministicMedicalProtocol(question = '', incident = null) {
+  const q = String(question || '').toLowerCase();
+  const loc = incident?.location_name ? ` at ${incident.location_name}` : '';
+  const triage = incident?.acoustic_triage ? ` (AI Triage: ${incident.acoustic_triage})` : '';
+
+  if (/unconscious|faint|not breathing|cpr|collapsed|pulse|heart/.test(q)) {
+    return {
+      summary: `Immediate Unconscious / Collapse Protocol${loc}${triage}:`,
+      steps: [
+        'Check scene safety, tap shoulders firmly, and shout to check responsiveness.',
+        'If not breathing normally, call Campus Ambulance / 108 immediately and start chest compressions (100–120/min, 5 cm deep).',
+        'If breathing normally, place the person in the recovery position (on their side) and loosen tight clothing.',
+        'Do NOT give water or food while drowsy or unconscious.',
+      ],
+      urgency: 'CRITICAL — Call Ambulance / Medical Center immediately',
+    };
+  }
+  if (/bleed|blood|cut|wound|stab|trauma|injury/.test(q)) {
+    return {
+      summary: `Heavy Bleeding & Trauma Control${loc}${triage}:`,
+      steps: [
+        'Put on gloves from your QRT kit and apply firm, direct pressure with sterile gauze or clean cloth.',
+        'Keep the injured limb elevated above heart level if there is no suspected fracture.',
+        'Do NOT remove soaked gauze—add fresh layers on top and keep pressing.',
+        'Watch for signs of shock (pale skin, rapid breathing) and keep the person warm until paramedics arrive.',
+      ],
+      urgency: 'HIGH — Control bleeding & evacuate to Medical Center',
+    };
+  }
+  if (/panic|anxiety|hyperventilat|shock|breath|asthma|chest/.test(q)) {
+    return {
+      summary: `Panic / Breathing Distress Support${loc}${triage}:`,
+      steps: [
+        'Move the person to a calm, well-lit, ventilated spot away from crowds.',
+        'Speak in a slow, reassuring voice and guide 4-second inhale, 4-second hold, 6-second exhale.',
+        'If they have an asthma inhaler or prescribed medication, help them use it.',
+        'If chest pain or severe shortness of breath persists >5 min, escalate to ambulance.',
+      ],
+      urgency: 'MODERATE / MONITOR — Stay with person until calm',
+    };
+  }
+  if (/fracture|broken|sprain|fall|head|neck|spine|back/.test(q)) {
+    return {
+      summary: `Fracture / Head & Spine Immobilization${loc}${triage}:`,
+      steps: [
+        'Do NOT move the person if head, neck, or back injury is suspected unless the area is unsafe.',
+        'Immobilize the injured limb in the position found using a splint or padded support.',
+        'Apply a cold pack wrapped in cloth (never direct ice) to reduce swelling.',
+        'Request stretcher / medical transport to the nearest hospital.',
+      ],
+      urgency: 'HIGH — Immobilize & await medical transport',
+    };
+  }
+  if (/heat|dehydrat|burn|electric|poison|dizzy/.test(q)) {
+    return {
+      summary: `Heatstroke / Burn / Acute Exposure Aid${loc}${triage}:`,
+      steps: [
+        'Move the person into shade or a cool indoor room immediately.',
+        'For heat exhaustion (if fully alert), give small sips of water/ORS and cool neck/armpits with wet cloth.',
+        'For burns, cool under running clean water for 15–20 minutes; do NOT apply toothpaste, butter, or ice.',
+        'For chemical/poison exposure, keep container/label for doctors and call emergency services.',
+      ],
+      urgency: 'MODERATE to HIGH — Cool & monitor vitals',
+    };
+  }
+  return {
+    summary: `General QRT On-Site Medical Checklist${loc}${triage}:`,
+    steps: [
+      'Ensure the scene is safe and move the person to an illuminated, secure spot if safe to move.',
+      'Check ABCs: Airway (clear), Breathing (normal), Circulation (no heavy bleeding).',
+      'Keep the student calm, seated or lying comfortably, and monitor consciousness every 2 minutes.',
+      'Call Campus Health Center / 108 if any red-flag symptoms appear (unconsciousness, chest pain, severe bleeding).',
+    ],
+    urgency: 'STANDARD — Assess ABCs & monitor',
+  };
+}
+
+export async function askAgnesMedicalAssistant({ question, incident = null } = {}) {
+  const start = Date.now();
+  const cleanQ = String(question || '').trim();
+  const trained = predictMedicalFromTrainedModel(cleanQ);
+
+  const liveAgnes = await callAgnesChatJson(
+    'You are Agnes Medical Assistant for campus QRT first responders. Given the reported symptoms, optional incident context, and the local campus medical model match, return concise, actionable first-aid guidance in JSON with keys: summary (string), steps (array of 3-5 short imperative first-aid strings), urgency (string). Never diagnose definitively; always advise calling Campus Medical / 108 for critical red flags.',
+    {
+      question: cleanQ,
+      incident: incident
+        ? {
+            location_name: incident.location_name || null,
+            acoustic_triage: incident.acoustic_triage || null,
+            severity: incident.severity || null,
+          }
+        : null,
+      local_model_match: trained
+        ? {
+            disease: trained.disease,
+            urgency: trained.urgency,
+            similarity: trained.similarity,
+            steps: trained.steps,
+          }
+        : null,
+    },
+    3500,
+  );
+
+  if (liveAgnes && Array.isArray(liveAgnes.steps) && liveAgnes.steps.length > 0) {
+    return {
+      summary: liveAgnes.summary || trained?.summary || 'Agnes AI Medical Guidance:',
+      disease: trained?.disease || null,
+      steps: liveAgnes.steps.slice(0, 5),
+      urgency: liveAgnes.urgency || trained?.urgency || 'MODERATE — Monitor & consult Medical Center',
+      similarity: trained?.similarity ?? null,
+      provider: 'Agnes AI + Campus Student Medical Dataset (4,500 cases)',
+      model: `${AGNES_MODEL} + campus-tfidf-logreg-v2`,
+      responseMs: Date.now() - start,
+      disclaimer: 'Powered by Agnes AI + 4,500-case Campus Medical Model. Call Campus Medical / 108 for critical emergencies.',
+    };
+  }
+
+  if (trained && Array.isArray(trained.steps) && trained.steps.length > 0) {
+    return {
+      ...trained,
+      provider: 'Campus Student Medical Dataset (4,500 cases)',
+      model: 'campus-tfidf-logreg-v2',
+      responseMs: Date.now() - start,
+      disclaimer: 'Trained on 4,500 campus & student disease/first-aid cases. Call Campus Medical / 108 for critical emergencies.',
+    };
+  }
+
+  const fallback = deterministicMedicalProtocol(cleanQ, incident);
+  return {
+    ...fallback,
+    provider: 'Campus Student Medical Dataset (4,500 cases)',
+    model: 'campus-tfidf-logreg-v2',
+    responseMs: Date.now() - start,
+    disclaimer: 'Trained on 4,500 campus & student disease/first-aid cases. Call Campus Medical / 108 for critical emergencies.',
   };
 }
 

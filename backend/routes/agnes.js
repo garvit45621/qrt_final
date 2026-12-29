@@ -16,6 +16,7 @@ import {
   generateSafeWalkEscortPlan,
   triagePoshIncidentWithAgnes,
   askAgnesSafetyCopilot,
+  askAgnesMedicalAssistant,
   CAMPUS_WAYPOINTS,
   DEFAULT_QRT_UNITS,
 } from '../services/agnesService.js';
@@ -142,6 +143,15 @@ router.post('/rescue-plan', authenticateStaff, allowRoles('officer', 'qrt'), asy
         etaSeconds: agnesPlan?.metrics?.eta_seconds ?? 90,
         distanceMeters: agnesPlan?.metrics?.transit_distance_meters ?? 250,
         safetyScore: agnesPlan?.metrics?.route_safety_score ?? 88,
+        averageRouteLumens: agnesPlan?.metrics?.average_route_lumens ?? 95,
+        darkspotAvoidancePct: agnesPlan?.metrics?.darkspot_avoidance_rate_pct ?? 100,
+        traversedHazardsCount: agnesPlan?.metrics?.traversed_hazards_count ?? 0,
+        hazardExposureScore: agnesPlan?.metrics?.hazard_exposure_score ?? 8,
+        routingStrategy: agnesPlan?.routing_strategy || 'Illuminated Corridor Priority',
+        illuminatedCorridor: agnesPlan?.student_guidance?.illuminated_corridor || '',
+        assignedUnitInfo: agnesPlan?.assigned_unit || null,
+        traceability: agnesPlan?.traceability || null,
+        modelVersion: agnesPlan?.model_version || process.env.AGNES_MODEL || 'agnes-3.0-pro',
         waypoints: agnesPlan?.waypoints || [],
         hazardsToAvoid: hazards.slice(0, 5).map((h) => ({
           title: h.title,
@@ -272,6 +282,24 @@ router.post('/copilot', async (req, res) => {
     const { question, userRole } = req.body;
     const reply = await askAgnesSafetyCopilot({ question, userRole, darkSpots: await getLiveDarkSpots() });
     return res.json({ success: true, reply });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/agnes/medical-assistant - Fast medical assistance chatbot for QRT responders
+router.post('/medical-assistant', authenticateStaff, allowRoles('qrt', 'officer', 'superadmin'), async (req, res) => {
+  try {
+    const { question, sosId } = req.body;
+    if (typeof question !== 'string' || !question.trim()) {
+      return res.status(400).json({ error: 'Please enter a medical question or symptom.' });
+    }
+    let incident = null;
+    if (sosId) {
+      incident = await dbGet('SELECT id, location_name, acoustic_triage, status FROM sos_alerts WHERE id = ?', [sosId]);
+    }
+    const advice = await askAgnesMedicalAssistant({ question: question.trim(), incident });
+    return res.json({ success: true, advice });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }

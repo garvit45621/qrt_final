@@ -4,11 +4,13 @@ import { MotionConfig } from 'framer-motion';
 import { clearStaffSession } from './api/client';
 const QRTResponderDashboard = lazy(() => import('./components/modules/QRTResponderDashboard').then(module => ({ default: module.QRTResponderDashboard })));
 const QRTAgnesRescuePlan = lazy(() => import('./components/modules/QRTAgnesRescuePlan').then(module => ({ default: module.QRTAgnesRescuePlan })));
+const QrtMedicalChatbot = lazy(() => import('./components/modules/QrtMedicalChatbot').then(module => ({ default: module.QrtMedicalChatbot })));
 const AdminHeatmapSection = lazy(() => import('./components/modules/AdminHeatmapSection').then(module => ({ default: module.AdminHeatmapSection })));
 const AdminFeedbackSection = lazy(() => import('./components/modules/AdminFeedbackSection').then(module => ({ default: module.AdminFeedbackSection })));
+const AdminTrackProgress = lazy(() => import('./components/modules/AdminTrackProgress').then(module => ({ default: module.AdminTrackProgress })));
 const SystemAdminHome = lazy(() => import('./components/modules/SystemAdminHome').then(module => ({ default: module.SystemAdminHome })));
 import { WorkspaceErrorBoundary } from './components/motion/WorkspaceErrorBoundary';
-import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, ClipboardCheck, FileText, Flame, Globe, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, MessageSquareHeart, Radio, Route, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
+import { Activity, BarChart3, Bell, Building2, ChevronDown, ChevronRight, ClipboardCheck, FileText, Flame, Globe, HeartPulse, LayoutDashboard, Lightbulb, Lock, LogOut, Menu, MessageSquareHeart, Radio, Route, Scale, Settings2, ShieldCheck, Users, X } from 'lucide-react';
 import { UserRole } from './components/modules/RoleSimulatorBar';
 import { PortalGateway, FeatureDestination } from './components/auth/PortalGateway';
 import { AccountPages } from './components/auth/AccountPages';
@@ -33,17 +35,19 @@ const AgnesPhysicalRescuePlanner = lazy(() => import('./components/modules/Agnes
 const AgnesQrtPlanner = lazy(() => import('./components/modules/AgnesQrtPlanner').then(module => ({ default: module.AgnesQrtPlanner })));
 const QrtResponseCenter = lazy(() => import('./components/modules/QrtResponseCenter').then(module => ({ default: module.QrtResponseCenter })));
 
-export type NavTab = 'hub' | 'adminhome' | 'heatmap' | 'feedback' | 'qrt' | 'qrtplan' | 'report' | 'safewalk' | 'agnes' | 'response' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
+export type NavTab = 'hub' | 'adminhome' | 'trackprogress' | 'heatmap' | 'feedback' | 'qrt' | 'qrtplan' | 'qrtmedical' | 'report' | 'safewalk' | 'agnes' | 'response' | 'darkspot' | 'community' | 'dispatch' | 'admin' | 'analytics' | 'privacy';
 type StaffRole = Exclude<UserRole, 'posh'>;
 type StaffUser = { role: StaffRole; name: string; id: string; isDemo?: boolean };
 type NavItem = { id: NavTab; label: string; icon: typeof Activity; description: string };
 
 const items: Partial<Record<NavTab, NavItem>> = {
   adminhome: { id: 'adminhome', label: 'Home', icon: LayoutDashboard, description: 'Student incident reports and campus operations.' },
+  trackprogress: { id: 'trackprogress', label: 'Track Progress', icon: Activity, description: 'Follow campus SOS alerts from first signal to resolution.' },
   heatmap: { id: 'heatmap', label: 'Safety heatmaps', icon: Flame, description: 'View where most SOS alerts are triggered and where dark spots are concentrated.' },
   feedback: { id: 'feedback', label: 'User feedback', icon: MessageSquareHeart, description: 'Review post-SOS ratings and feedback submitted from the mobile app.' },
   qrt: { id: 'qrt', label: 'My assignments', icon: Radio, description: 'Emergency assignments for your responder account.' },
   qrtplan: { id: 'qrtplan', label: 'Agnes Rescue Plan', icon: Route, description: 'Simple step-by-step safe route and dark-spot avoidance for your assigned SOS.' },
+  qrtmedical: { id: 'qrtmedical', label: 'Medical Assistant', icon: HeartPulse, description: 'Instant first-aid and medical assistance chatbot for QRT responders.' },
   agnes: { id: 'agnes', label: 'Agnes rescue planning', icon: Activity, description: 'Review rescue routes, response telemetry and Agnes planning tools.' },
   response: { id: 'response', label: 'Response Center', icon: ClipboardCheck, description: 'Manage responder readiness, assistance requests and post-incident work.' },
   report: { id: 'report', label: 'Incident reporting', icon: FileText, description: 'Record a campus safety concern and supporting details.' },
@@ -57,10 +61,10 @@ const items: Partial<Record<NavTab, NavItem>> = {
 };
 const roleTabs: Record<StaffRole, NavTab[]> = {
   student: [],
-  qrt: ['qrt', 'qrtplan', 'agnes', 'response'],
+  qrt: ['qrt', 'qrtplan', 'qrtmedical'],
   officer: ['dispatch', 'community'],
   admin: ['admin', 'community', 'darkspot', 'analytics'],
-  superadmin: ['adminhome', 'heatmap', 'feedback', 'analytics'],
+  superadmin: ['adminhome', 'trackprogress', 'heatmap', 'feedback', 'analytics'],
 };
 const roleLabels: Record<StaffRole, string> = { student: 'Student', officer: 'Security Officer', qrt: 'QRT Responder', admin: 'Admin', superadmin: 'Admin' };
 
@@ -153,11 +157,13 @@ function Workspace() {
           <div className="module-content"><WorkspaceErrorBoundary key={tab}><WorkspaceTransition><Suspense fallback={<LoadingSurface/>}>
             {tab === 'qrt' && <QRTResponderDashboard onOpenRescuePlan={(sosId) => { setSelectedRescueSosId(sosId); setTab('qrtplan'); }}/>}
             {tab === 'qrtplan' && <QRTAgnesRescuePlan initialSosId={selectedRescueSosId}/>}
+            {tab === 'qrtmedical' && <QrtMedicalChatbot/>}
             {tab === 'agnes' && user.role === 'qrt' && <AgnesQrtPlanner/>}
             {tab === 'response' && user.role === 'qrt' && <QrtResponseCenter/>}
             {tab === 'heatmap' && <AdminHeatmapSection/>}
             {tab === 'feedback' && <AdminFeedbackSection/>}
             {tab === 'adminhome' && <SystemAdminHome/>}
+            {tab === 'trackprogress' && <AdminTrackProgress/>}
             {tab === 'report' && <IncidentReportWizard onComplete={() => setTab('dispatch')}/>}
             {tab === 'safewalk' && (user.role === 'officer' && !user.isDemo ? <section className="safety-panel"><h2>SafeWalk</h2><WalkingRoutes/></section> : <AgnesSafeWalkCard onTriggerSOS={() => setSosOpen(true)}/>)}
             {tab === 'dispatch' && <SecurityDispatchDashboard demoMode={Boolean(user.isDemo)}/>}

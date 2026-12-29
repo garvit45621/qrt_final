@@ -84,21 +84,21 @@ export async function notifyTracking(sosId) {
         [sosId, user.id],
       ));
     const alert = await dbGet(
-      "SELECT user_id,status FROM sos_alerts WHERE id=? AND status NOT IN ('RESOLVED','CANCELLED')",
+      'SELECT user_id,status FROM sos_alerts WHERE id=?',
       [sosId],
     );
     const hasCollege = alert
       ? await dbGet('SELECT 1 FROM users WHERE id=? AND college_name IS NOT NULL', [alert.user_id])
       : null;
-    const officer =
-      user.role === 'officer' &&
+    const staffWatcher =
+      ['officer', 'admin', 'superadmin'].includes(user.role) &&
       alert &&
       (!hasCollege || (await sameCampus(alert.user_id, user.id)));
     const trackingRow = await dbGet(
       'SELECT 1 FROM sos_tracking WHERE sos_id=? AND user_id=?',
       [sosId, user.id],
     );
-    if ((officer || assigned || trackingRow) && client.socket.readyState === WebSocket.OPEN) {
+    if ((staffWatcher || assigned || trackingRow) && client.socket.readyState === WebSocket.OPEN) {
       client.socket.send(JSON.stringify({ type: 'tracking_changed', sosId }));
     }
   }

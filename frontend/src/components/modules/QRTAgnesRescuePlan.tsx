@@ -227,9 +227,9 @@ export function QRTAgnesRescuePlan({ initialSosId }: { initialSosId?: string | n
             </div>
 
             <div className="p-4 rounded-2xl bg-white border border-sand-300 shadow-warm-sm space-y-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-espresso-600">Distance &amp; Time</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-espresso-600">Distance &amp; Response ETA</span>
               <p className="text-xl font-bold text-espresso-900">
-                {Math.round(plan.distanceMeters || 200)} m away · ~{Math.max(1, Math.round((plan.etaSeconds || 60) / 60))} min
+                {Math.round(plan.distanceMeters || 200)} m safe transit · {Math.round(plan.etaSeconds || 60)}s ETA
               </p>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold">
@@ -239,8 +239,50 @@ export function QRTAgnesRescuePlan({ initialSosId }: { initialSosId?: string | n
                   <Users size={13} /> {plan.availableResponders?.length ?? 0} other QRT units free
                 </span>
               </div>
+              {plan.assignedUnitInfo && (
+                <p className="text-[11px] text-espresso-600 pt-1">
+                  <strong>Recommended Lead:</strong> {plan.assignedUnitInfo.name} · Speed {plan.assignedUnitInfo.speed_mps ?? 2.2} m/s
+                  {Array.isArray(plan.assignedUnitInfo.gear_deployed) && plan.assignedUnitInfo.gear_deployed.length > 0
+                    ? ` · Gear: ${plan.assignedUnitInfo.gear_deployed.join(', ')}`
+                    : ''}
+                </p>
+              )}
             </div>
           </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 shadow-warm-sm">
+              <span className="text-[11px] font-bold uppercase text-espresso-500 block">Route Lighting</span>
+              <strong className="text-lg font-extrabold text-espresso-900">{Math.round(plan.averageRouteLumens ?? 95)} lx</strong>
+              <span className="text-[11px] text-emerald-700 block font-semibold">
+                {(plan.averageRouteLumens ?? 95) >= 60 ? 'Well-lit path' : 'Low light'}
+              </span>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 shadow-warm-sm">
+              <span className="text-[11px] font-bold uppercase text-espresso-500 block">Dark Spots Avoided</span>
+              <strong className="text-lg font-extrabold text-emerald-700">{Math.round(plan.darkspotAvoidancePct ?? 100)}%</strong>
+              <span className="text-[11px] text-espresso-600 block">
+                {plan.traversedHazardsCount ?? 0} hazard(s) crossed
+              </span>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 shadow-warm-sm">
+              <span className="text-[11px] font-bold uppercase text-espresso-500 block">Hazard Risk</span>
+              <strong className="text-lg font-extrabold text-amber-700">{Math.round(plan.hazardExposureScore ?? 8)}/100</strong>
+              <span className="text-[11px] text-espresso-600 block">Lower is safer</span>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-white border border-sand-300 shadow-warm-sm">
+              <span className="text-[11px] font-bold uppercase text-espresso-500 block">Route Strategy</span>
+              <strong className="text-xs font-bold text-espresso-900 block mt-1">{plan.routingStrategy || 'Illuminated Corridor'}</strong>
+            </div>
+          </div>
+
+          {(plan.guidance || plan.illuminatedCorridor) && (
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+              <strong className="block text-sm">Guidance for Student &amp; Responder</strong>
+              {plan.guidance && <p>{plan.guidance}</p>}
+              {plan.illuminatedCorridor && <p className="font-semibold">Nearest Lit Zone: {plan.illuminatedCorridor}</p>}
+            </div>
+          )}
 
           {Array.isArray(plan.waypoints) && plan.waypoints.length > 0 && (
             <div className="p-5 rounded-2xl bg-white border border-sand-300 shadow-warm-sm space-y-3">
@@ -248,10 +290,42 @@ export function QRTAgnesRescuePlan({ initialSosId }: { initialSosId?: string | n
               <ol className="list-decimal list-inside space-y-2 text-sm text-espresso-800">
                 {plan.waypoints.map((wp: any, idx: number) => (
                   <li key={idx}>
-                    <strong>{wp.name}</strong> — {wp.action}
+                    <strong>{wp.name}</strong>
+                    {wp.lumens != null ? <span className="ml-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">{wp.lumens} lm</span> : null}
+                    {' — '}{wp.action}
                   </li>
                 ))}
               </ol>
+            </div>
+          )}
+
+          {Array.isArray(plan.warnings) && plan.warnings.length > 0 && (
+            <div className="p-4 rounded-2xl bg-white border border-sand-300 shadow-warm-sm space-y-1.5">
+              <h3 className="text-sm font-bold text-espresso-900">Tactical Mitigations</h3>
+              <ul className="list-disc list-inside text-xs text-espresso-700 space-y-1">
+                {plan.warnings.map((w: string, idx: number) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {plan.traceability && (
+            <div className="p-4 rounded-2xl bg-sand-100 border border-sand-300 text-xs text-espresso-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-espresso-900">Agnes AI Reasoning &amp; Decision Factors</strong>
+                <span className="font-mono text-[10px] text-espresso-500">{plan.modelVersion || 'agnes-3.0-pro'}</span>
+              </div>
+              {plan.traceability.reasoning_summary && <p>{plan.traceability.reasoning_summary}</p>}
+              {Array.isArray(plan.traceability.decision_factors) && plan.traceability.decision_factors.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {plan.traceability.decision_factors.map((f: string, idx: number) => (
+                    <span key={idx} className="px-2 py-0.5 rounded-full bg-white border border-sand-300 text-[11px] font-semibold">
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

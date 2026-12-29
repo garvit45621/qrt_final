@@ -40,8 +40,10 @@ router.use(async (req, res, next) => {
       return next();
     }
     const roles =
-      (req.method === 'GET' && req.path === '/active') ||
-      (req.method === 'POST' && (req.path.endsWith('/resolve') || req.path.endsWith('/acknowledge')))
+      req.method === 'GET' && req.path === '/track-progress'
+        ? ['superadmin', 'admin', 'officer']
+        : (req.method === 'GET' && req.path === '/active') ||
+          (req.method === 'POST' && (req.path.endsWith('/resolve') || req.path.endsWith('/acknowledge')))
         ? ['officer', 'qrt']
         : ['officer'];
     return authenticateStaff(req, res, () => allowRoles(...roles)(req, res, next));
@@ -252,6 +254,215 @@ router.get('/active', async (req, res) => {
   }
 });
 
+router.get('/track-progress', async (req, res) => {
+  try {
+    const isDemo = (await demoMode(req)) ? 1 : 0;
+    const staffCampus = await campus(req.staff.id);
+    const [rawAlerts, hazards] = await Promise.all([
+      dbAll(
+        `SELECT s.* FROM sos_alerts s
+         LEFT JOIN users u ON u.id = s.user_id
+         WHERE s.demo_only = ?
+           AND (u.college_name IS NULL OR lower(trim(u.college_name)) = ?)
+         ORDER BY s.created_at DESC
+         LIMIT 100`,
+        [isDemo, staffCampus],
+      ),
+      dbAll(
+        "SELECT id, title, location, latitude, longitude, severity FROM dark_spots WHERE status != 'Resolved' AND demo_only = ? AND (campus IS NULL OR campus = ?)",
+        [isDemo, staffCampus],
+      ),
+    ]);
+
+    const mappedHazards = hazards
+      .filter((h) => h.latitude != null && h.longitude != null && Number.isFinite(Number(h.latitude)) && Number.isFinite(Number(h.longitude)))
+      .map((h) => ({
+        id: h.id,
+        title: h.title,
+        location: h.location,
+        latitude: Number(h.latitude),
+        longitude: Number(h.longitude),
+        severity: h.severity,
+      }));
+
+    if (rawAlerts.length === 0) {
+      return res.json({
+        success: true,
+        overview: {
+          activeSosCount: 0,
+          pendingAcknowledgement: 0,
+          awaitingAssignment: 0,
+          respondersEnRoute: 0,
+          resolvedCount: 0,
+          cancelledCount: 0,
+          avgResponseSeconds: null,
+        },
+        hazards: mappedHazards,
+        incidents: [],
+      });
+    }
+
+    const ids = rawAlerts.map((a) => a.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const [allEvents, allLocations, allAssignments] = await Promise.all([
+      dbAll(`SELECT subject,action,at,note,actor FROM safety_events WHERE subject IN (${placeholders}) ORDER BY id`, ids),
+      dbAll(`SELECT sos_id,latitude,longitude,accuracy,received_at FROM sos_locations WHERE sos_id IN (${placeholders}) ORDER BY id DESC`, ids),
+      dbAll(`SELECT id,emergency_id,responder_id,assigned_by,status,history_json,created_at,updated_at FROM qrt_assignments WHERE emergency_id IN (${placeholders}) ORDER BY created_at ASC`, ids),
+    ]);
+
+    const eventsBySos = new Map();
+    for (const ev of allEvents) {
+      if (!eventsBySos.has(ev.subject)) eventsBySos.set(ev.subject, []);
+      eventsBySos.get(ev.subject).push({ action: ev.action, at: ev.at, note: ev.note, actor: ev.actor });
+    }
+
+    const latestLocBySos = new Map();
+    for (const loc of allLocations) {
+      if (!latestLocBySos.has(loc.sos_id)) latestLocBySos.set(loc.sos_id, loc);
+    }
+
+    const assignmentsBySos = new Map();
+    for (const a of allAssignments) {
+      if (!assignmentsBySos.has(a.emergency_id)) assignmentsBySos.set(a.emergency_id, []);
+      let history = [];
+      try { history = JSON.parse(a.history_json || '[]'); } catch {}
+      assignmentsBySos.get(a.emergency_id).push({
+        id: a.id,
+        responder_id: a.responder_id,
+        assigned_by: a.assigned_by,
+        status: a.status,
+        history,
+        created_at: a.created_at,
+        updated_at: a.updated_at,
+      });
+    }
+
+    const toIso = (v) => {
+      if (!v) return null;
+      if (v instanceof Date) return v.toISOString();
+      const s = String(v);
+      return !s.endsWith('Z') && !s.includes('T') && !s.includes('+') ? s.replace(' ', 'T') + 'Z' : s;
+    };
+
+    let activeSosCount = 0;
+    let pendingAcknowledgement = 0;
+    let awaitingAssignment = 0;
+    let respondersEnRoute = 0;
+    let resolvedCount = 0;
+    let cancelledCount = 0;
+    const responseDurations = [];
+
+    const incidents = rawAlerts.map((alert) => {
+      const events = eventsBySos.get(alert.id) || [];
+      const asgs = assignmentsBySos.get(alert.id) || [];
+      const activeAsg = asgs.find((a) => !['rejected', 'resolved'].includes(a.status)) || asgs[asgs.length - 1] || null;
+      const closed = ['RESOLVED', 'CANCELLED'].includes(alert.status);
+      const latestLoc = closed ? null : latestLocBySos.get(alert.id);
+      const createdIso = toIso(alert.created_at);
+
+      if (alert.status === 'RESOLVED') resolvedCount++;
+      else if (alert.status === 'CANCELLED') cancelledCount++;
+      else {
+        activeSosCount++;
+        if (alert.status === 'ACTIVE_DISPATCH') pendingAcknowledgement++;
+        if (!activeAsg || ['rejected'].includes(activeAsg.status)) awaitingAssignment++;
+        if (alert.status === 'RESPONDER_ON_THE_WAY' || ['en_route', 'arrived'].includes(activeAsg?.status)) {
+          respondersEnRoute++;
+        }
+      }
+
+      const findEventAt = (action) => toIso(events.find((e) => String(e.action).toLowerCase() === action.toLowerCase())?.at);
+      const findAsgHistoryAt = (st) => {
+        for (let i = asgs.length - 1; i >= 0; i--) {
+          const hit = asgs[i].history.find((h) => h.status === st);
+          if (hit?.at) return toIso(hit.at);
+        }
+        return null;
+      };
+
+      const ackAt = findEventAt('acknowledged') || (alert.status !== 'ACTIVE_DISPATCH' ? findAsgHistoryAt('assigned') : null);
+      const assignedAt = findAsgHistoryAt('assigned') || findEventAt('assigned');
+      const acceptedAt = findAsgHistoryAt('accepted') || findEventAt('accepted');
+      const enRouteAt = findAsgHistoryAt('en_route') || findEventAt('en_route');
+      const arrivedAt = findAsgHistoryAt('arrived') || findEventAt('arrived');
+      const resolvedAt = alert.status === 'RESOLVED' ? (findAsgHistoryAt('resolved') || findEventAt('RESOLVED') || toIso(activeAsg?.updated_at)) : null;
+      const cancelledAt = alert.status === 'CANCELLED' ? (findEventAt('CANCELLED') || toIso(activeAsg?.updated_at)) : null;
+      const agnesAt = findEventAt('agnes_plan_generated');
+      const reassigned = asgs.length > 1 || asgs.some((a) => a.status === 'rejected');
+
+      const endTs = Date.parse(arrivedAt || resolvedAt || '');
+      const startTs = Date.parse(createdIso || '');
+      if (Number.isFinite(endTs) && Number.isFinite(startTs) && endTs >= startTs) {
+        responseDurations.push((endTs - startTs) / 1000);
+      }
+
+      return {
+        id: alert.id,
+        user_id: alert.user_id,
+        user_name: alert.user_name,
+        status: alert.status,
+        acoustic_triage: alert.acoustic_triage || null,
+        created_at: createdIso,
+        updated: closed ? null : toIso(latestLoc?.received_at) || createdIso,
+        latitude: closed ? null : latestLoc?.latitude ?? (Number.isFinite(Number(alert.latitude)) ? Number(alert.latitude) : null),
+        longitude: closed ? null : latestLoc?.longitude ?? (Number.isFinite(Number(alert.longitude)) ? Number(alert.longitude) : null),
+        location_name: closed ? 'Location hidden' : alert.location_name || 'Campus',
+        accuracy: closed ? null : latestLoc?.accuracy ?? null,
+        assigned_unit: activeAsg?.responder_id || alert.assigned_unit || null,
+        assigned_by: activeAsg?.assigned_by || null,
+        assignment_status: activeAsg?.status || null,
+        eta_seconds: alert.eta_seconds ?? null,
+        reassigned,
+        assignments: asgs.map((a) => ({
+          id: a.id,
+          responder_id: a.responder_id,
+          assigned_by: a.assigned_by,
+          status: a.status,
+          created_at: toIso(a.created_at),
+          updated_at: toIso(a.updated_at),
+        })),
+        agnes: {
+          generatedAt: agnesAt,
+          status: agnesAt ? 'generated' : 'not_generated',
+        },
+        stages: {
+          studentSos: createdIso,
+          securityAlert: createdIso,
+          acknowledged: ackAt,
+          qrtAssigned: assignedAt,
+          accepted: acceptedAt,
+          enRoute: enRouteAt,
+          arrived: arrivedAt,
+          resolved: resolvedAt,
+          cancelled: cancelledAt,
+        },
+        events: events.map((e) => ({ ...e, at: toIso(e.at) })),
+      };
+    });
+
+    const avgResponseSeconds = responseDurations.length
+      ? Math.round(responseDurations.reduce((sum, s) => sum + s, 0) / responseDurations.length)
+      : null;
+
+    return res.json({
+      success: true,
+      overview: {
+        activeSosCount,
+        pendingAcknowledgement,
+        awaitingAssignment,
+        respondersEnRoute,
+        resolvedCount,
+        cancelledCount,
+        avgResponseSeconds,
+      },
+      hazards: mappedHazards,
+      incidents,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.post('/trigger', async (req, res) => {
   if (process.env.SURAKSHA_PREVIEW === '1') return res.status(403).json({ error: 'Use the authenticated SOS control in preview.' });
   if (await demoMode(req)) return res.status(403).json({ error: 'Demo accounts cannot send emergency alerts.' });
@@ -356,6 +567,9 @@ router.post('/trigger', async (req, res) => {
           ])
         : Promise.resolve(),
     ]);
+
+    await record(id, targetUserId, 'triggered');
+    void notifyTracking(id);
 
     const linkedWaPhone = getWhatsAppGatewayStatus()?.linkedSenderPhone || '';
     const recipientPhone = target_phone || process.env.GREENAPI_PHONE || process.env.EMERGENCY_RECIPIENT_PHONE || linkedWaPhone || '';
